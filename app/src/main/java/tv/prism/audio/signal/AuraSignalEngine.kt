@@ -121,7 +121,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
                 if(events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.contains(Player.EVENT_TRACKS_CHANGED)) {
                     val id=p.currentMediaItem?.mediaId
                     if(id!=sourceId) { publicError=null; tags=emptyMap(); applyGain(); sourceId=id }
-                    val formats=audioFormats(p.currentTracks); val seen=mutableMapOf<String,String>()
+                    val formats=listOfNotNull(player.audioFormat ?: audioFormats(p.currentTracks).singleOrNull()); val seen=mutableMapOf<String,String>()
                     for (f in formats) f.metadata?.let { m ->
                         for(i in 0 until m.length()) {
                             val kv=when(val entry=m[i]) {
@@ -148,7 +148,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         return AuraSettings.hash(("${d.type}:" + addr.ifEmpty { d.productName?.toString().orEmpty() }).toByteArray()).take(28)
     }
     fun snapshot(p:ExoPlayer,wantSpectrum:Boolean):Bundle {
-        val source=audioFormats(p.currentTracks).firstOrNull()
+        val source=p.audioFormat ?: audioFormats(p.currentTracks).singleOrNull()
         val currentTrack=track.get()?.takeIf { runCatching { it.state==AudioTrack.STATE_INITIALIZED }.getOrDefault(false) }
         val cfg=if(currentTrack!=null) output else null
         val routed=routed(); val input=sinkInput?.takeIf { source!=null && cfg!=null }
@@ -182,6 +182,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
             appendLine("模式：${config.mode.name} · 应用 DSP：${if(dsp==null) "旁路" else if(config.eqBypass) "PCM 处理；EQ 和前级旁路" else "PCM 处理；${config.preset().bands.count { it.enabled }} 个有效 EQ 滤波器"}")
             val req=(config.mode==AuraMode.DSP && config.replay!="OFF")
             appendLine("ReplayGain：${if(!req) "关闭" else if(g.present) "${config.replay} 标签 ${g.db} dB；非扫描结果" else "${config.replay} 标签未提供；不施加增益"}")
+            if(meters!=null && meters.sampleRate>0) appendLine("实际 DSP 输入：${encoding(meters.pcmEncoding)} / ${hz(meters.sampleRate)} / ${ch(meters.channels)}")
             if(meters!=null) appendLine("前级：${if(config.eqBypass) 0.0 else config.preset().preampDb} dB · FIR：${if(meters.firActive) "运行" else if(config.fir.isEmpty()) "关闭" else meters.firReason.ifBlank { "等待 PCM" }} · 峰值/RMS：${"%.3f / %.3f".format(Locale.ROOT,meters.peak,meters.rms)} · 削波计数：${meters.clippedSamples}")
             appendLine("应用 AudioTrack：$path · ${hz(cfg?.sampleRate)} / ${if(mask==0) "未知声道" else ch(Integer.bitCount(mask))}")
             appendLine("AudioTrack 实际路由：${routeName(routed)}；此轨直通能力：${when(decl){true->"系统声明可用";false->"系统未声明可用";else->"未知"}}")

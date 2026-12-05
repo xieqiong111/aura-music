@@ -355,11 +355,12 @@ class PlaybackService : MediaSessionService() {
                 true
             }
         }
-        fun observe(player: ExoPlayer) {
-            player.addAnalyticsListener(object : AnalyticsListener {
+        fun observe(observed: ExoPlayer) {
+            observed.addAnalyticsListener(object : AnalyticsListener {
             private val window = Timeline.Window()
 
             private fun send(time: AnalyticsListener.EventTime, data: Bundle) {
+                if (observed !== player) return
                 // Use the timeline that produced the event, before crossing the process boundary.
                 if (time.windowIndex !in 0 until time.timeline.windowCount) return
                 val id = time.timeline.getWindow(time.windowIndex, window).mediaItem.mediaId
@@ -438,6 +439,7 @@ class PlaybackService : MediaSessionService() {
                 val index = old.currentMediaItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
                 val pos = if (old.isCurrentMediaItemSeekable) old.currentPosition.coerceAtLeast(0) else C.TIME_UNSET
                 val wasReady = old.playWhenReady
+                val oldWasPrepared = old.playbackState != Player.STATE_IDLE
                 replacement.repeatMode = old.repeatMode
                 replacement.shuffleModeEnabled = old.shuffleModeEnabled
                 replacement.volume = old.volume
@@ -449,14 +451,14 @@ class PlaybackService : MediaSessionService() {
                 player = replacement; sessionPlayer = wrapper; engine = nextEngine
                 observe(replacement)
                 syncQueueCapabilities()
-                if (items.isNotEmpty() && old.playbackState != Player.STATE_IDLE) {
+                // Release old audio focus/track before asking the replacement to play.
+                old.release()
+                if (items.isNotEmpty() && oldWasPrepared) {
                     replacement.prepare(); replacement.playWhenReady = wasReady
                 }
             } catch (failure: RuntimeException) {
                 if (player !== replacement) replacement.release()
                 throw failure
-            } finally {
-                if (player === replacement) old.release()
             }
         }
         fun profileKey() = deviceKey?.let { "route_" + it } ?: "default"
