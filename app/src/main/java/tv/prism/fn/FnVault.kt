@@ -1,0 +1,47 @@
+package tv.prism.fn
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** noBackupFilesDir; an interprocess lock also guards first-time Android Keystore key creation. */
+internal class FnVault(context: Context) {
+    private val directory = File(context.noBackupFilesDir, "aura-fn").apply { mkdirs() }
+    private val file = AtomicFile(File(directory, "profiles.v1"))
+    private val lock = File(directory, "lock")
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return (store.getKey("aura-fnmusic-profiles-v1", null) as? SecretKey) ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder("aura-fnmusic-profiles-v1", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()); generateKey()
+        }
+    }
+    fun <T> access(write:Boolean=false, block:(JSONObject)->T):T = synchronized(this) {
+        RandomAccessFile(lock, "rw").use { handle -> handle.channel.lock().use {
+            val state = if (!file.baseFile.exists()) JSONObject() else {
+                val bytes = file.readFully()
+                check(bytes.size in 29..4194304) { "账号存储损坏" }
+                val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOfRange(0,12)))
+                JSONObject(String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8))
+            }
+            val result=block(state)
+            if(write) {
+                val cipher=Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE,key())
+                val stream=file.startWrite()
+                try { stream.write(cipher.iv); stream.write(cipher.doFinal(state.toString().toByteArray(Charsets.UTF_8))); file.finishWrite(stream) }
+                catch(t:Throwable) { file.failWrite(stream); throw t }
+            }
+            result
+        } }
+    }
+}

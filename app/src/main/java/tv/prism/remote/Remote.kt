@@ -142,7 +142,7 @@ class PhoneInput(
     private val socket = ServerSocket().apply {
         try {
             reuseAddress = true
-            bind(InetSocketAddress(if (BuildConfig.DEBUG) { if (remote) DEBUG_REMOTE_PORT else DEBUG_FORM_PORT } else 0))
+            bind(InetSocketAddress(address, 0))
             soTimeout = 1000
         } catch (e: Exception) { close(); throw e }
     }
@@ -154,6 +154,7 @@ class PhoneInput(
     private val template = context.applicationContext.assets.open(if (remote) "phone_remote.html" else "phone_input.html")
         .bufferedReader().use { it.readText() }
     private val token = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it.toInt() and 255) }
+    private val scriptNonce = ByteArray(18).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it.toInt() and 255) }
     val url = "http://$address:${socket.localPort}/$token"
     val qr: Bitmap = qrCodeBitmap(url)
 
@@ -230,8 +231,7 @@ class PhoneInput(
             require(origin == null || origin == "http://$hostHeader") { "无效来源" }
             // A stable local entry for an explicitly opened debug session. LAN clients and
             // release builds still need the random token; only GET may use this alias.
-            val debugEntry = BuildConfig.DEBUG && forwarded && path == "/" && request[0] == "GET"
-            require(debugEntry || path == "/$token" || path == "/$token/state" || path == "/$token/action") { "无效地址" }
+            require(path == "/$token" || path == "/$token/state" || path == "/$token/action") { "无效地址" }
             authorized = true
 
             val queryString = rawPath.substringAfter('?', "")
@@ -257,7 +257,7 @@ class PhoneInput(
                 }
                 request[0] == "GET" && !isAction -> {
                     onClientActivity?.let { cb -> main.post { cb(clientId, "page") } }
-                    val html = if (remote) template.replace("{{base}}", JSONObject.quote("/$token"))
+                    val html = if (remote) template.replace("{{base}}", JSONObject.quote("/$token")).replace("{{nonce}}", scriptNonce)
                     else {
                         val inputs = fields.mapIndexed { index, (key, label) ->
                             val secret = isCredentialKey(key)
@@ -367,11 +367,11 @@ class PhoneInput(
         val bytes = body.toByteArray(Charsets.UTF_8)
         val status = when (code) { 200 -> "OK"; 405 -> "Method Not Allowed"; else -> "Bad Request" }
         val csp = if (remote)
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$scriptNonce'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         else
             "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$token'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         client.getOutputStream().apply {
-            write("HTTP/1.1 $code $status\r\nContent-Type: $type\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: $csp\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            write("HTTP/1.1 $code $status\r\nContent-Type: $type\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: $csp\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
             write(bytes); flush()
         }
     }
@@ -449,6 +449,7 @@ internal class PhoneRemoteCommands(
     private val sources: Sources,
     private val app: App,
     val accountFeeds: AccountFeeds? = null,
+    private val aura: (suspend (String, String) -> String)? = null,
 ) {
     data class Playback(
         val toggle: () -> Unit,
@@ -921,6 +922,7 @@ internal class PhoneRemoteCommands(
 
     private suspend fun dispatch(clientId: String, type: String, value: String): String {
         when (type) {
+            "aura" -> return aura?.invoke(clientId, value) ?: feedError("Aura 遥控不可用")
             "playPause" -> playback.toggle()
             "next" -> playback.step(1)
             "prev" -> playback.step(-1)

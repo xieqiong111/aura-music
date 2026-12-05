@@ -149,7 +149,8 @@ class Plugins(private val context: Context, val client: PluginClient) {
     internal val accountFeeds = AccountFeedStore()
     internal var mediaCacheClock: () -> Long = System::currentTimeMillis
     private val http by lazy { OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build() }
-    private val mutable = MutableStateFlow(read())
+    private fun withNative(state: PluginsState) = state.copy(plugins = listOf(tv.prism.fn.FnMusic.plugin) + state.plugins.filterNot { it.id == tv.prism.fn.FnMusic.ID })
+    private val mutable = MutableStateFlow(withNative(read()))
     val state: StateFlow<PluginsState> = mutable
     /* Tier refreshes outlive the screen or task that saved the configuration; one job per plugin, latest wins. */
     private val tierScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -185,7 +186,7 @@ class Plugins(private val context: Context, val client: PluginClient) {
     private fun write(state: PluginsState) {
         check(mutable.value.error == null) { mutable.value.error ?: "数据读取失败" }
         val plugins = JSONArray()
-        state.plugins.forEach { p -> plugins.put(JSONObject().put("id", p.id).put("url", p.url).put("source", p.source).put("metadata", p.metadata).put("variables", p.variables)
+        state.plugins.filterNot { it.id == tv.prism.fn.FnMusic.ID }.forEach { p -> plugins.put(JSONObject().put("id", p.id).put("url", p.url).put("source", p.source).put("metadata", p.metadata).put("variables", p.variables)
             .put("enabled", p.enabled).put("origin", p.origin)) }
         val removed = JSONObject().apply { state.removed.forEach { (url, id) -> put(url, id) } }
         val root = JSONObject().put("plugins", plugins).put("subscriptions", JSONArray(state.subscriptions)).put("removed", removed)
@@ -193,14 +194,14 @@ class Plugins(private val context: Context, val client: PluginClient) {
         val stream = file.startWrite()
         try { stream.write(root.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
         catch (e: Exception) { file.failWrite(stream); throw e }
-        mutable.value = state
+        mutable.value = withNative(state)
     }
 
     /* 备份保留插件源码、配置变量和订阅地址；恢复时整份替换，不做合并。 */
     fun backupRoot(): JSONObject {
         val state = mutable.value
         val plugins = JSONArray()
-        state.plugins.forEach { p -> plugins.put(JSONObject().put("id", p.id).put("url", p.url).put("source", p.source)
+        state.plugins.filterNot { it.id == tv.prism.fn.FnMusic.ID }.forEach { p -> plugins.put(JSONObject().put("id", p.id).put("url", p.url).put("source", p.source)
             .put("metadata", p.metadata).put("variables", p.variables).put("enabled", p.enabled).put("origin", p.origin)) }
         val removed = JSONObject().apply { state.removed.forEach { (url, id) -> put(url, id) } }
         return JSONObject().put("plugins", plugins).put("subscriptions", JSONArray(state.subscriptions)).put("removed", removed)
@@ -214,7 +215,7 @@ class Plugins(private val context: Context, val client: PluginClient) {
 
     internal suspend fun restoreBackup(root: JSONObject, next: PluginsState, afterWrite: suspend () -> Unit) = mutex.withLock {
         replaceBackupFile(file, root, afterWrite)
-        mutable.value = next
+        mutable.value = withNative(next)
         clearAllAccountFeeds()
         scheduleStaleMetadataRefresh(next.plugins)
     }
@@ -578,6 +579,7 @@ class Plugins(private val context: Context, val client: PluginClient) {
         quality: String,
         refresh: Boolean = false,
     ): MediaSourceResolution {
+        if (plugin.id == tv.prism.fn.FnMusic.ID) return MediaSourceResolution(tv.prism.fn.FnMusic.mediaSource(song), false)
         val cacheRevision = mediaCache.revision(plugin.id)
         if (!refresh) {
             mediaCache.read(plugin, song, quality, mediaCacheClock())?.let { cached ->

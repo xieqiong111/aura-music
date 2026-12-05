@@ -1,5 +1,7 @@
 package tv.prism.sources
 
+import tv.prism.fn.prismCall
+
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
@@ -171,6 +173,7 @@ class PluginClient(
         timeoutMs: Long,
         limit: Int,
     ): Any? = withContext(Dispatchers.Main) {
+        if (pluginId == tv.prism.fn.FnMusic.ID) return@withContext tv.prism.fn.FnMusic.get(context).prismCall(method,args)
         val id = UUID.randomUUID().toString()
         val result = CompletableDeferred<String>()
         var sourceHash: String? = null

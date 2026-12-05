@@ -192,6 +192,8 @@ internal class PhoneSessions(
         return true
     }
 
+    fun revokeRemote() = closeSession(true)
+
     fun closeForm() = closeSession(false)
 
     fun close() {

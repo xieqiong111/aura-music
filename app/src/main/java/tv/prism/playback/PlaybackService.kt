@@ -4,6 +4,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import com.google.common.util.concurrent.SettableFuture
+import tv.prism.audio.signal.AuraCommands
+import tv.prism.audio.signal.AuraSettings
+import tv.prism.audio.signal.AuraMode
+import tv.prism.audio.signal.AuraSignalEngine
+import tv.prism.audio.dsp.WavImpulse
+import java.util.concurrent.Executors
 import tv.prism.MainActivity
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -69,7 +78,8 @@ private class PrismMediaSourceFactory(private val context: Context) : MediaSourc
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(config?.headers.orEmpty())
-        val upstream = DefaultDataSource.Factory(context, http)
+        val upstream: DataSource.Factory = if (mediaItem.localConfiguration?.uri?.host == tv.prism.fn.FnMusic.HOST)
+            DataSource.Factory { tv.prism.fn.FnMediaDataSource(context) } else DefaultDataSource.Factory(context, http)
         val cipher = config?.cipher
         val dataSources = if (cipher == null) upstream else DataSource.Factory { QmcDataSource(upstream.createDataSource(), cipher) }
         val extractors = androidx.media3.extractor.DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
@@ -301,20 +311,22 @@ class PlaybackService : MediaSessionService() {
     private lateinit var mediaSourceFactory: PrismMediaSourceFactory
     private val appQueueStates = LinkedHashMap<ControllerInfo, Triple<Boolean, Boolean, Boolean>>()
 
+    private val auraHandler = Handler(Looper.getMainLooper())
+    private val auraValidation = Executors.newSingleThreadExecutor()
+    private var auraClosed = false
     override fun onCreate() {
         super.onCreate()
         mediaSourceFactory = PrismMediaSourceFactory(this)
-        val renderers = DefaultRenderersFactory(this)
-            .setEnableDecoderFallback(true)
-            .setMediaCodecSelector { mime, secure, tunneling ->
-                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
-                if (MimeTypes.isAudio(mime)) codecs.sortedBy { !it.softwareOnly } else codecs
-            }
-        val player = ExoPlayer.Builder(this, renderers)
+        val prefs = getSharedPreferences("aura_native_audio_v1", Context.MODE_PRIVATE)
+        // The route is not known before playback. Never apply a previous device's DSP blindly.
+        val boot = AuraSettings()
+        var engine = AuraSignalEngine(this, boot, null)
+        fun makeEnginePlayer(e: AuraSignalEngine) = ExoPlayer.Builder(this, e.rendererFactory())
             .setMediaSourceFactory(mediaSourceFactory)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-            .setHandleAudioBecomingNoisy(true).build()
+            .setHandleAudioBecomingNoisy(true).build().also(e::attach)
+        var player = makeEnginePlayer(engine)
         lateinit var sessionPlayer: PrismSessionPlayer
         fun syncQueueCapabilities() {
             val connected = session?.connectedControllers?.toSet().orEmpty()
@@ -326,7 +338,7 @@ class PlaybackService : MediaSessionService() {
                 sessionPlayer.updateAppQueueState(active = false, prev = false, next = false)
             }
         }
-        sessionPlayer = PrismSessionPlayer(player) { direction ->
+        fun wrap(raw: ExoPlayer) = PrismSessionPlayer(raw) { direction ->
             val liveSession = session ?: return@PrismSessionPlayer false
             val connected = liveSession.connectedControllers.toSet()
             appQueueStates.keys.retainAll(connected)
@@ -343,83 +355,8 @@ class PlaybackService : MediaSessionService() {
                 true
             }
         }
-        val callback = object : MediaSession.Callback {
-            override fun onConnect(session: MediaSession, controller: ControllerInfo): MediaSession.ConnectionResult {
-                val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-                if (controller.uid != applicationInfo.uid) return builder.build()
-                val defaults = builder.build()
-                return builder
-                    .setAvailableSessionCommands(
-                        defaults.availableSessionCommands.buildUpon()
-                            .add(playbackQueueStateCommand)
-                            .build(),
-                    )
-                    .build()
-            }
-
-            override fun onCustomCommand(
-                session: MediaSession,
-                controller: ControllerInfo,
-                customCommand: SessionCommand,
-                args: Bundle,
-            ): ListenableFuture<SessionResult> {
-                if (controller.uid == applicationInfo.uid && customCommand.customAction == playbackQueueStateCommand.customAction) {
-                    val hasQueue = args.getBoolean("hasQueue", false)
-                    val canPrev = args.getBoolean("canPrev", false)
-                    val canNext = args.getBoolean("canNext", false)
-                    appQueueStates.remove(controller)
-                    appQueueStates[controller] = Triple(hasQueue, canPrev, canNext)
-                    syncQueueCapabilities()
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-                return super.onCustomCommand(session, controller, customCommand, args)
-            }
-
-            override fun onDisconnected(session: MediaSession, controller: ControllerInfo) {
-                if (appQueueStates.remove(controller) != null) {
-                    val active = appQueueStates.entries.lastOrNull { it.value.first }?.value
-                    if (active != null) {
-                        sessionPlayer.updateAppQueueState(active = true, prev = active.second, next = active.third)
-                    } else {
-                        sessionPlayer.updateAppQueueState(active = false, prev = false, next = false)
-                    }
-                }
-            }
-
-            override fun onAddMediaItems(session: MediaSession, controller: ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {
-                val configured = mediaItems.map { item ->
-                    val extras = item.mediaMetadata.extras ?: return@map item
-                    val bundle = extras.getBundle("headers")
-                    require((bundle?.size() ?: 0) <= 64) { "音频请求头过多" }
-                    val headers = bundle?.keySet().orEmpty().mapNotNull { key ->
-                        val value = bundle?.get(key) as? String
-                        if (value != null && value.length <= 8192 && key.matches(Regex("[!#\\$%&'*+.^_`|~0-9A-Za-z-]+")) && !value.contains('\r') && !value.contains('\n')) key to value else null
-                    }.toMap()
-                    val ekey = extras.getString(QMC_EKEY_EXTRA)
-                    val config = PlaybackSourceConfig(headers, ekey?.let(Qmc2Cipher::fromEkey), extras.getString(CENC_KEY_EXTRA)?.let(::clearKeyValue))
-                    val publicExtras = Bundle(extras).apply { remove("headers"); remove(QMC_EKEY_EXTRA); remove(CENC_KEY_EXTRA) }
-                    item.buildUpon().setTag(config)
-                        .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(publicExtras).build()).build()
-                }
-                return Futures.immediateFuture(configured)
-            }
-        }
-        val sessionIntent = Intent(this, MainActivity::class.java).apply {
-            action = ACTION_OPEN_PLAYER
-            putExtra(EXTRA_OPEN_PLAYER, true)
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val sessionActivity = PendingIntent.getActivity(
-            this,
-            0,
-            sessionIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        session = MediaSession.Builder(this, sessionPlayer)
-            .setSessionActivity(sessionActivity)
-            .setCallback(callback)
-            .build()
-        player.addAnalyticsListener(object : AnalyticsListener {
+        fun observe(player: ExoPlayer) {
+            player.addAnalyticsListener(object : AnalyticsListener {
             private val window = Timeline.Window()
 
             private fun send(time: AnalyticsListener.EventTime, data: Bundle) {
@@ -480,10 +417,216 @@ class PlaybackService : MediaSessionService() {
                 })
             }
         })
+        }
+        sessionPlayer = wrap(player)
+        observe(player)
+        var abId: String? = null
+        var abA = -1L
+        var abB = -1L
+        fun clearLoop() { abId=null; abA=-1; abB=-1 }
+        var deviceKey: String? = null
+        var revision = 0L
+        fun applyConfig(next: AuraSettings, ir: WavImpulse?) {
+            if (next.mode == engine.config.mode) { engine.apply(next, ir); return }
+            // Recreate only the playback engine, not the MediaSession; controllers stay attached.
+            // Stopping alone would leave renderer format/bitstream capability decisions cached.
+            val old = player
+            val nextEngine = AuraSignalEngine(this, next, ir)
+            val replacement = makeEnginePlayer(nextEngine)
+            try {
+                val items = (0 until old.mediaItemCount).map { old.getMediaItemAt(it) }
+                val index = old.currentMediaItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                val pos = if (old.isCurrentMediaItemSeekable) old.currentPosition.coerceAtLeast(0) else C.TIME_UNSET
+                val wasReady = old.playWhenReady
+                replacement.repeatMode = old.repeatMode
+                replacement.shuffleModeEnabled = old.shuffleModeEnabled
+                replacement.volume = old.volume
+                replacement.playbackParameters = old.playbackParameters
+                if (items.isNotEmpty()) replacement.setMediaItems(items, index, pos)
+                val wrapper = wrap(replacement)
+                session?.setPlayer(wrapper)
+                old.pause()
+                player = replacement; sessionPlayer = wrapper; engine = nextEngine
+                observe(replacement)
+                syncQueueCapabilities()
+                if (items.isNotEmpty() && old.playbackState != Player.STATE_IDLE) {
+                    replacement.prepare(); replacement.playWhenReady = wasReady
+                }
+            } catch (failure: RuntimeException) {
+                if (player !== replacement) replacement.release()
+                throw failure
+            } finally {
+                if (player === replacement) old.release()
+            }
+        }
+        fun profileKey() = deviceKey?.let { "route_" + it } ?: "default"
+        fun submitConfig(args:Bundle):ListenableFuture<SessionResult> {
+            val future = SettableFuture.create<SessionResult>()
+            if (args.containsKey("abA") || args.containsKey("abB")) {
+                // A/B is exclusive of other config writes in a single command; no partial application.
+                val a=args.getLong("abA",-1); val b=args.getLong("abB",-1)
+                val good=if (args.keySet()!=setOf("abA","abB")) false
+                    else if(a == -1L && b == -1L) { clearLoop(); true }
+                    else if(player.isCurrentMediaItemSeekable && a>=0 && b>=a && b-a>=300 && b<=player.duration) {
+                        abA=a; abB=b; abId=player.currentMediaItem?.mediaId; true
+                    } else false
+                return Futures.immediateFuture(SessionResult(if(good) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_BAD_VALUE))
+            }
+            val previous = engine.config
+            val targetKey = profileKey()
+            val expectedRevision = revision
+            // Never perform file reads/IR verification on the audio realtime thread or UI looper.
+            auraValidation.execute {
+                val parsed = runCatching {
+                    val next = previous.changed(args)
+                    val ir = if (next.mode == AuraMode.DSP) next.impulse(this) else null
+                    if (ir != null) require(next.firTrim < ir.frames) { "IR 补偿超过长度" }
+                    next to ir
+                }
+                auraHandler.post {
+                    if (auraClosed || expectedRevision != revision || profileKey() != targetKey) {
+                        future.set(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE)); return@post
+                    }
+                    val outcome = parsed.mapCatching { (next, ir) ->
+                        applyConfig(next, ir)
+                        prefs.edit().putString(targetKey, next.encode()).apply()
+                        revision++
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
+                    future.set(outcome.getOrElse { SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE, Bundle().apply {
+                        putString("error", "参数无效、文件不可用或当前路由不兼容；请检查设置。")
+                    }) })
+                }
+            }
+            return future
+        }
+        val observeRoute = object : Runnable {
+            override fun run() {
+                if (auraClosed) return
+                if(abId!=null) {
+                    if(abId!=player.currentMediaItem?.mediaId) clearLoop()
+                    else if(player.isPlaying && player.currentPosition>=abB) player.seekTo(abA)
+                }
+                val routed = engine.routed()
+                if (routed != null) {
+                    val observed = engine.profileKey(routed)
+                    if (deviceKey != observed) {
+                        deviceKey = observed
+                        val expected = ++revision
+                        val saved = AuraSettings.decode(prefs.getString(profileKey(),null))
+                            ?: AuraSettings.decode(prefs.getString("default",null)) ?: AuraSettings()
+                        if (saved != engine.config) {
+                            auraValidation.execute {
+                                val prepared = runCatching { saved to (if(saved.mode==AuraMode.DSP) saved.impulse(this@PlaybackService) else null) }
+                                auraHandler.post {
+                                    if (!auraClosed && revision==expected && deviceKey==observed) {
+                                        val (target, ir) = prepared.getOrElse { AuraSettings() to null }
+                                        runCatching { applyConfig(target,ir) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                auraHandler.postDelayed(this, if (abId!=null && player.isPlaying) 100 else if (player.isPlaying) 850 else 1800)
+            }
+        }
+        auraHandler.post(observeRoute)
+        val callback = object : MediaSession.Callback {
+            override fun onConnect(session: MediaSession, controller: ControllerInfo): MediaSession.ConnectionResult {
+                val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                if (controller.uid != applicationInfo.uid) return builder.build()
+                val defaults = builder.build()
+                return builder
+                    .setAvailableSessionCommands(
+                        defaults.availableSessionCommands.buildUpon()
+                            .add(AuraCommands.snapshot)
+                            .add(AuraCommands.configure)
+                            .add(playbackQueueStateCommand)
+                            .build(),
+                    )
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ): ListenableFuture<SessionResult> {
+                if (customCommand.customAction==AuraCommands.snapshot.customAction || customCommand.customAction==AuraCommands.configure.customAction) {
+                    if (controller.uid!=applicationInfo.uid) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                    if (customCommand.customAction==AuraCommands.snapshot.customAction)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, engine.snapshot(player).apply {
+                            putLong("abA",abA); putLong("abB",abB); putLong("positionMs",player.currentPosition)
+                            putLong("durationMs",player.duration); putBoolean("seekable",player.isCurrentMediaItemSeekable)
+                        }))
+                    return submitConfig(Bundle(args))
+                }
+                if (controller.uid == applicationInfo.uid && customCommand.customAction == playbackQueueStateCommand.customAction) {
+                    val hasQueue = args.getBoolean("hasQueue", false)
+                    val canPrev = args.getBoolean("canPrev", false)
+                    val canNext = args.getBoolean("canNext", false)
+                    appQueueStates.remove(controller)
+                    appQueueStates[controller] = Triple(hasQueue, canPrev, canNext)
+                    syncQueueCapabilities()
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
+
+            override fun onDisconnected(session: MediaSession, controller: ControllerInfo) {
+                if (appQueueStates.remove(controller) != null) {
+                    val active = appQueueStates.entries.lastOrNull { it.value.first }?.value
+                    if (active != null) {
+                        sessionPlayer.updateAppQueueState(active = true, prev = active.second, next = active.third)
+                    } else {
+                        sessionPlayer.updateAppQueueState(active = false, prev = false, next = false)
+                    }
+                }
+            }
+
+            override fun onAddMediaItems(session: MediaSession, controller: ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {
+                val configured = mediaItems.map { item ->
+                    val extras = item.mediaMetadata.extras ?: return@map item
+                    val bundle = extras.getBundle("headers")
+                    require((bundle?.size() ?: 0) <= 64) { "音频请求头过多" }
+                    val headers = bundle?.keySet().orEmpty().mapNotNull { key ->
+                        val value = bundle?.get(key) as? String
+                        if (value != null && value.length <= 8192 && key.matches(Regex("[!#\\$%&'*+.^_`|~0-9A-Za-z-]+")) && !value.contains('\r') && !value.contains('\n')) key to value else null
+                    }.toMap()
+                    val ekey = extras.getString(QMC_EKEY_EXTRA)
+                    val config = PlaybackSourceConfig(headers, ekey?.let(Qmc2Cipher::fromEkey), extras.getString(CENC_KEY_EXTRA)?.let(::clearKeyValue))
+                    val publicExtras = Bundle(extras).apply { remove("headers"); remove(QMC_EKEY_EXTRA); remove(CENC_KEY_EXTRA) }
+                    item.buildUpon().setTag(config)
+                        .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(publicExtras).build()).build()
+                }
+                return Futures.immediateFuture(configured)
+            }
+        }
+        val sessionIntent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_OPEN_PLAYER
+            putExtra(EXTRA_OPEN_PLAYER, true)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            sessionIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        session = MediaSession.Builder(this, sessionPlayer)
+            .setSessionActivity(sessionActivity)
+            .setCallback(callback)
+            .build()
+
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
     override fun onDestroy() {
+        auraClosed = true
+        auraHandler.removeCallbacksAndMessages(null)
+        auraValidation.shutdownNow()
         session?.run { player.release(); release() }
         session = null
         if (::mediaSourceFactory.isInitialized) mediaSourceFactory.release()

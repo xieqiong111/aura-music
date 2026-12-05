@@ -23,11 +23,12 @@ android {
     namespace = "tv.prism"
     compileSdk = 37
     defaultConfig {
-        applicationId = "tv.prism"
+        applicationId = "music.aura.tv"
         minSdk = 23
         targetSdk = 34
         versionCode = providers.gradleProperty("appVersionCode").orElse("1").get().toInt()
         versionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
+        buildConfigField("boolean", "AURA_UPDATE_FEED_CONFIGURED", providers.gradleProperty("updateRepository").isPresent.toString())
         buildConfigField("String", "UPDATE_REPOSITORY", quoted(updateRepository))
         buildConfigField("String", "UPDATE_MIRROR_BASE", quoted(updateMirrorBase))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -161,6 +162,7 @@ tasks.register("prepareReleaseAssets") {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("org.yaml:snakeyaml:2.5")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.activity:activity-compose:1.9.2")

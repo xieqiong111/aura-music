@@ -34,6 +34,7 @@ class PrismApplication : Application(), ImageLoaderFactory {
         .okHttpClient {
             // Raise per-host concurrency from OkHttp's default 5 so 12–18 artist portraits load in parallel.
             OkHttpClient.Builder()
+                .addInterceptor(tv.prism.fn.FnCoverInterceptor(this@PrismApplication))
                 .dispatcher(Dispatcher().apply {
                     maxRequests = 32
                     maxRequestsPerHost = 12

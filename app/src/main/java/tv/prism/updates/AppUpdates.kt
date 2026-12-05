@@ -73,6 +73,9 @@ internal class AppUpdates(
     }
 
     suspend fun check(force: Boolean = false) = mutex.withLock {
+        if (!BuildConfig.AURA_UPDATE_FEED_CONFIGURED) {
+            mutable.update { it.copy(checking = false, message = "Aura Music 尚未配置自己的更新源；请使用交付的 APK。") }; return@withLock
+        }
         val now = System.currentTimeMillis()
         val last = prefs.getLong("attempt", 0)
         if (!force && now >= last && now - last < DAY) {

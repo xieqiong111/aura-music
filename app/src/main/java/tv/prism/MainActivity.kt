@@ -305,7 +305,7 @@ class MainActivity : ComponentActivity() {
     internal fun reportPlayback(message: String) {
         status = message
     }
-    internal var page by mutableStateOf("home")
+    internal var page by mutableStateOf("fnmusic")
     internal val searchViewModel by viewModels<SearchViewModel>()
     internal val libraryViewModel by viewModels<LibraryViewModel>()
     internal val pluginViewModel by viewModels<PluginViewModel>()
@@ -723,6 +723,9 @@ class MainActivity : ComponentActivity() {
     private suspend fun resolveLyricsForTrack(plugin: Plugin, song: Song): LyricPayload? {
         val externalSources = enabledExternalLyricSources()
         if (externalSources.isEmpty()) return pluginLyric(plugin, song)
+        if (plugin.id == tv.prism.fn.FnMusic.ID) {
+            pluginLyric(plugin,song)?.let { return it }; return (LyricSources.fetchExternal(song, externalSources) as? LyricLookup.Found)?.payload
+        }
         return when (val race = headStartRace(
             headStartMs = lyricHeadStartMs,
             enableFallback = true,
@@ -747,7 +750,7 @@ class MainActivity : ComponentActivity() {
         if (nextSong.pluginId == "local") return
         if ((preloadedNext?.song?.key == nextSong.key && preloadedNext?.queueIndex == nextIdx) || preloadJob?.isActive == true) return
         val activePlugins = plugins.state.value.plugins
-        val streamSong = pinnedSources.resolve(nextSong, activePlugins) ?: nextSong
+        val streamSong = if(nextSong.pluginId==tv.prism.fn.FnMusic.ID) nextSong else pinnedSources.resolve(nextSong, activePlugins) ?: nextSong
         val plugin = activePlugins.firstOrNull { it.id == streamSong.pluginId && it.enabled } ?: return
         preloadJob = lifecycleScope.launch {
             try {
@@ -1210,7 +1213,7 @@ class MainActivity : ComponentActivity() {
             val remainingLowerTiers = (if (failedIdx >= 0) ladder.drop(failedIdx + 1) else emptyList())
                 .filterNot { it in unsupportedTiers[streamSong.key].orEmpty() }
             val stalePinned = streamSong.key != original.key && pinnedSources.isPinnedTo(original.key, streamSong.key)
-            if (autoSourceFallback && wasPlaying) {
+            if (autoSourceFallback && wasPlaying && original.pluginId != tv.prism.fn.FnMusic.ID) {
                 val existing = recovery?.takeIf { it.sources.original.key == original.key }
                 if (existing == null && stalePinned && remainingLowerTiers.isEmpty()) pinnedSources.unpin(original.key)
                 val sources = existing?.sources ?: SourceRecovery(
@@ -1467,7 +1470,10 @@ class MainActivity : ComponentActivity() {
             lastPlayingSample = now
             if (!ActiveQueue.listenCounted && ActiveQueue.listenMs >= 30_000) {
                 ActiveQueue.listenCounted = true
-                try { library.recordListen(song, System.currentTimeMillis()) }
+                try {
+                    library.recordListen(song,System.currentTimeMillis())
+                    if (song.pluginId == tv.prism.fn.FnMusic.ID) tv.prism.fn.FnMusic.get(this).reportPlayed(song)
+                }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { status = e.message ?: "收听记录保存失败" }
             }
@@ -2271,7 +2277,15 @@ class MainActivity : ComponentActivity() {
         if (song == null) return
         if (song.pluginId == "local" && !song.data.optBoolean("persisted")) onFailure("本地文件未获得长期授权，不能保存")
         else lifecycleScope.launch {
-            try { library.toggleFavorite(song); onSuccess() }
+            try {
+                if(song.pluginId==tv.prism.fn.FnMusic.ID) {
+                    val enabled=!song.data.optBoolean("fnFavorite")
+                    tv.prism.fn.FnMusic.get(this@MainActivity).favorite(song,enabled)
+                    song.data.put("fnFavorite",enabled)
+                    if(library.state.value.favorites.any { it.key==song.key }!=enabled) library.toggleFavorite(song)
+                } else library.toggleFavorite(song)
+                onSuccess()
+            }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { onFailure(e.message ?: "保存失败") }
         }
@@ -2334,7 +2348,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val activePlugins = plugins.state.value.plugins
-        val pinnedSong = if (sourceSong == null && song.pluginId != "local") {
+        val pinnedSong = if (sourceSong == null && song.pluginId != "local" && song.pluginId != tv.prism.fn.FnMusic.ID) {
             pinnedSources.resolve(song, activePlugins)
         } else null
         val usingPinned = pinnedSong != null
@@ -2407,7 +2421,7 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        if (autoSourceFallback && autoplay) {
+        if (autoSourceFallback && autoplay && song.pluginId != tv.prism.fn.FnMusic.ID) {
             if (player.playWhenReady) player.pause()
             loadedKey = ""
             positionMs = startAt
@@ -2897,6 +2911,7 @@ class MainActivity : ComponentActivity() {
                         LyricLookup.Failed -> error("歌词源连接失败")
                     }
                     externalSources.isEmpty() -> pluginLyric(plugin, song)
+                    plugin.id == tv.prism.fn.FnMusic.ID -> pluginLyric(plugin, song) ?: (LyricSources.fetchExternal(song, externalSources) as? LyricLookup.Found)?.payload
                     else -> when (val race = headStartRace(
                         headStartMs = lyricHeadStartMs,
                         enableFallback = true,
@@ -2941,6 +2956,9 @@ class MainActivity : ComponentActivity() {
         text.trim() in setOf("纯音乐，请欣赏", "纯音乐", "Instrumental")
 
     private suspend fun pluginLyric(plugin: Plugin, song: Song): LyricPayload? {
+        if (plugin.id == tv.prism.fn.FnMusic.ID) return tv.prism.fn.FnMusic.get(this).lyricParts(song)?.let {
+            LyricPayload(it.text, translation=it.translation, romanization=it.romanization, source="飞牛音乐", sourceId=LyricSources.PLUGIN)
+        }
         val supplied = song.data.optString("rawLrc").ifBlank { song.data.optString("lrc") }
         if (supplied.isNotBlank()) return LyricPayload(supplied,
             source = LyricSources.label(LyricSources.PLUGIN), sourceId = LyricSources.PLUGIN)
@@ -3316,6 +3334,7 @@ class MainActivity : ComponentActivity() {
             }
             "partyMode" -> {
                 val enabled = value.toBooleanStrictOrNull() ?: error("开关值无效")
+                if (partyMode != enabled) phoneSessions.revokeRemote()
                 partyMode = enabled
                 if (enabled) {
                     if (ActiveQueue.radio) leaveRadio()

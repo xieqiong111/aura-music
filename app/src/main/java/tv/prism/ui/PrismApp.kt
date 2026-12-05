@@ -123,6 +123,7 @@ import tv.prism.ui.widgets.PrismPagePadding
 import tv.prism.ui.widgets.PrismBackground
 import tv.prism.ui.widgets.prismSafeDrawingPadding
 import tv.prism.ui.home.HomePage
+import tv.prism.ui.aura.AuraLibraryPage
 import tv.prism.ui.widgets.FocusRowRevealSpec
 import tv.prism.ui.widgets.rememberEdgeBringIntoViewSpec
 import tv.prism.ui.discovery.RecommendationShelf
@@ -518,12 +519,14 @@ internal fun MainActivity.PrismApp() {
         fun importTargetPlugin() = importDraft.sourceId?.let { id -> importCapablePlugins().firstOrNull { it.id == id } }
 
 
+        val fnNav = remember { FocusRequester() }
+        val fnEntry = remember { FocusAnchor() }
         val homeFocus = remember { FocusRequester() }
         val updatePromptFocus = remember { FocusAnchor() }
         val showUpdatePrompt = updateState.release != null && !updateState.skipped && updateState.remind
         val heroFocus = remember { FocusAnchor() }
         val homeBodyFocus = remember { FocusAnchor() }
-        ReportDrawnWhen { homeBodyFocus.attached }
+        ReportDrawnWhen { homeBodyFocus.attached || fnEntry.attached }
         val homeListState = rememberLazyListState()
         val homeRowStates = remember { mutableMapOf<String, LazyListState>() }
         val homeFocusMemory = remember { mutableStateOf<FocusRequester?>(null) }
@@ -666,6 +669,7 @@ internal fun MainActivity.PrismApp() {
         /* The bar and the page bodies live in different scroll/focus spaces, so a directional
            search from the bar sometimes finds nothing. Name the landing spot per page instead. */
         fun entryFocus(target: String): FocusAnchor? = when (target) {
+            "fnmusic" -> fnEntry
             "home" -> when {
                 showUpdatePrompt && updatePromptFocus.attached -> updatePromptFocus
                 heroFocus.attached -> heroFocus
@@ -690,7 +694,7 @@ internal fun MainActivity.PrismApp() {
             else -> null
         }
         val pageEntryFocus = entryFocus(page)
-        val navTabs = listOf("home" to homeFocus, "search" to searchFocus, "library" to libraryFocus, "discover" to discoverFocus, "plugins" to pluginsFocus)
+        val navTabs = listOf("fnmusic" to fnNav, "home" to homeFocus, "search" to searchFocus, "library" to libraryFocus, "discover" to discoverFocus, "plugins" to pluginsFocus)
         var navFocused by remember { mutableStateOf(false) }
         var navPreviewPage by remember { mutableStateOf<String?>(null) }
         fun isTopNavPreview(): Boolean = navFocused && navPreviewPage == page
@@ -797,7 +801,13 @@ internal fun MainActivity.PrismApp() {
             /* Reopening the QR after hiding it reuses the live session, so the phone page that
                is already open keeps the same address. A leftover config form is not a remote. */
             if (phoneSessions.showRemoteQr()) return
+            val issuedForOwner = !partyMode
+            var issuedSession: tv.prism.remote.PhoneInput? = null
+            val auraPhone = tv.prism.remote.AuraPhone(context = this@PrismApp, player = { controller },
+                owner = { issuedForOwner && issuedSession != null && issuedSession === phoneSessions.remoteSession && !partyMode && !restoringBackup },
+                play = { songs -> playCollection(songs) }, enqueue = { song -> enqueueSong(song, false) })
             val commands = PhoneRemoteCommands(
+                aura = auraPhone::execute,
                 isRestoring = { restoringBackup },
                 isPartyMode = { partyMode },
                 playback = PhoneRemoteCommands.Playback(
@@ -984,6 +994,7 @@ internal fun MainActivity.PrismApp() {
                 snapshot = { clientId -> phoneSnapshot(importTargetPlugin()?.displayName.orEmpty(), importCapablePlugins().size, clientId) },
                 command = commands::execute,
             )
+            issuedSession = phoneSessions.remoteSession
         }
         val enterPage: (String) -> Unit = enter@{ target ->
             clearFocusHandoff()
@@ -1372,6 +1383,7 @@ internal fun MainActivity.PrismApp() {
             withFrameNanos { }
             if (!shouldAutoFocus()) return@LaunchedEffect
             when (page) {
+                "fnmusic" -> fnEntry.requestIfAttached()
                 "search" -> if (!focusSearchResults) searchInputFocus.requestIfAttached()
                 /* A detail is opened from a card on another page: the effect below waits for its
                    songs and lands on the first one. Taking the bar's tab here would park the
@@ -1837,8 +1849,8 @@ internal fun MainActivity.PrismApp() {
                 discoverySession.chartSelection != null && page == "discover" -> closeChartDetail()
                 page == "plugins" && pluginActiveFeed != null -> closeAccountFeed(true)
                 page == "plugins" && configured != null -> closeConfig()
-                page != "home" -> {
-                    pendingSong = null; page = "home"
+                page != "fnmusic" -> {
+                    pendingSong = null; page = "fnmusic"
                     /* The page body recomposes away and takes the focused node with it, so the
                        remote is handed to the 首页 tab — Back must never strand focus nowhere. */
                     if (shouldAutoFocus()) {
@@ -2063,6 +2075,7 @@ internal fun MainActivity.PrismApp() {
                         }
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageReveal.value }) {
                         when (page) {
+                            "fnmusic" -> AuraLibraryPage(Modifier.focusAnchor(fnEntry).focusProperties { up = fnNav })
                             "home" -> HomePage(
                                 state = HomePageState(
                                     library = libraryState,
