@@ -13,7 +13,7 @@ import java.security.MessageDigest
 internal enum class AuraMode { PURE, DSP, SURROUND }
 internal data class AuraSettings(
     val mode: AuraMode = AuraMode.PURE, val eq: String = "", val replay: String = "OFF",
-    val fir: String = "", val firGain: Double = 0.0, val firTrim: Int = 0, val effectsJson: String = "{}",
+    val fir: String = "", val firGain: Double = 0.0, val firTrim: Int = 0, val effectsJson: String = "{}", val eqBypass:Boolean = false,
 ) {
     fun effects(): DspEffects {
         val j=JSONObject(effectsJson)
@@ -44,7 +44,7 @@ internal data class AuraSettings(
         require(eqInput == null || jsonInput == null) { "请选择一种 EQ 格式" }
         val replayMode = args.getString("replayMode") ?: replay
         require(replayMode in setOf("OFF","TRACK","ALBUM")) { "ReplayGain 模式无效" }
-        val modifies = args.containsKey("effectsJson") || eqInput!=null || jsonInput!=null || args.containsKey("firSha256") || args.containsKey("firGainDb") || args.containsKey("firTrimFrames") || (args.containsKey("replayMode") && replayMode!="OFF")
+        val modifies = args.containsKey("eqBypass") || args.containsKey("effectsJson") || eqInput!=null || jsonInput!=null || args.containsKey("firSha256") || args.containsKey("firGainDb") || args.containsKey("firTrimFrames") || (args.containsKey("replayMode") && replayMode!="OFF")
         require(!modifies || m == AuraMode.DSP) { "请明确切换到 Hi-Fi DSP；直通不能同时使用 EQ/FIR" }
         require((eqInput?.length ?: 0) <= 24576 && (jsonInput?.length ?: 0) <= 24576) { "预设文本过大" }
         val canonical= when {
@@ -69,12 +69,12 @@ internal data class AuraSettings(
                 j.put(k,value)
             }; j.toString()
         } ?: effectsJson
-        return AuraSettings(m,canonical,replayMode,ir,db,trim,effects).also { it.effects() }
+        return AuraSettings(m,canonical,replayMode,ir,db,trim,effects,args.getBoolean("eqBypass",eqBypass)).also { it.effects() }
     }
-    fun encode()=JSONObject().put("m",mode.name).put("eq",eq).put("rg",replay).put("ir",fir).put("db",firGain).put("trim",firTrim).put("fx",effectsJson).toString()
+    fun encode()=JSONObject().put("m",mode.name).put("eq",eq).put("rg",replay).put("ir",fir).put("db",firGain).put("trim",firTrim).put("fx",effectsJson).put("bypass",eqBypass).toString()
     companion object {
         fun decode(s: String?): AuraSettings? = s?.let { runCatching {
-            val j=JSONObject(it); AuraSettings(AuraMode.valueOf(j.getString("m")),j.getString("eq"),j.getString("rg"),j.getString("ir"),j.getDouble("db"),j.getInt("trim"),j.optString("fx","{}"))
+            val j=JSONObject(it); AuraSettings(AuraMode.valueOf(j.getString("m")),j.getString("eq"),j.getString("rg"),j.getString("ir"),j.getDouble("db"),j.getInt("trim"),j.optString("fx","{}"),j.optBoolean("bypass",false))
         }.getOrNull() }
         fun hash(bytes:ByteArray):String=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }

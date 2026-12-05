@@ -42,6 +42,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     private val dsp = if (initial.mode == AuraMode.DSP) AuraAudioProcessor() else null
     private var tags: Map<String,String> = emptyMap()
     private var sourceId: String? = null
+    private var publicError: String? = null
     private var decoder: String? = null
     private var codecType = "未知"
     private var classifiedName: String? = null
@@ -54,7 +55,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
 
     fun apply(next: AuraSettings, ir: WavImpulse?) {
         check(next.mode == config.mode)
-        val preset = next.preset()
+        val preset = if(next.eqBypass) tv.prism.audio.dsp.DspPreset.flat() else next.preset()
         val g=SignalFacts.gain(tags,next.replay)
         dsp?.setConfiguration(preset,next.effects(),g.db,g.peak,true,ir,next.firGain,next.firTrim)
         config = next
@@ -106,10 +107,20 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
             override fun onAudioDecoderReleased(e:AnalyticsListener.EventTime,name:String) { if(decoder==name) decoder=null }
         })
         player.addListener(object:Player.Listener {
+            override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
+                val phase=when(e.errorCode) {
+                    3001,3003 -> "容器无法解析或不受支持"
+                    4001,4002,4003,4004,4005 -> "系统解码器未能处理此音轨"
+                    5001,5002,5003 -> "当前音频输出初始化或写入失败"
+                    in 2000..2999 -> "音源读取失败，不等于设备不支持该格式"
+                    else -> "请查阅错误码，原因尚未确定"
+                }
+                publicError="${e.errorCodeName} · $phase"
+            }
             override fun onEvents(p:Player, events:Player.Events) {
                 if(events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.contains(Player.EVENT_TRACKS_CHANGED)) {
                     val id=p.currentMediaItem?.mediaId
-                    if(id!=sourceId) { tags=emptyMap(); applyGain(); sourceId=id }
+                    if(id!=sourceId) { publicError=null; tags=emptyMap(); applyGain(); sourceId=id }
                     val formats=audioFormats(p.currentTracks); val seen=mutableMapOf<String,String>()
                     for (f in formats) f.metadata?.let { m ->
                         for(i in 0 until m.length()) {
@@ -168,13 +179,14 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
             appendLine("对象标记：${SignalFacts.objectMetadata(source?.sampleMimeType,source?.codecs)}")
             appendLine("实际解码器：${name ?: "未知 / 可能未经过解码器"} · ${if(name!=null) codecType else "未知"}")
             appendLine("进入音频输出前的 PCM：${if(raw==null) "未知或未产生 PCM" else "${encoding(raw.pcmEncoding)} / ${hz(raw.sampleRate)} / ${ch(raw.channelCount)}"}")
-            appendLine("模式：${config.mode.name} · 应用 DSP：${if(dsp==null) "旁路" else "PCM 处理；${config.preset().bands.count { it.enabled }} 个有效 EQ 滤波器"}")
+            appendLine("模式：${config.mode.name} · 应用 DSP：${if(dsp==null) "旁路" else if(config.eqBypass) "PCM 处理；EQ 和前级旁路" else "PCM 处理；${config.preset().bands.count { it.enabled }} 个有效 EQ 滤波器"}")
             val req=(config.mode==AuraMode.DSP && config.replay!="OFF")
             appendLine("ReplayGain：${if(!req) "关闭" else if(g.present) "${config.replay} 标签 ${g.db} dB；非扫描结果" else "${config.replay} 标签未提供；不施加增益"}")
-            if(meters!=null) appendLine("前级：${config.preset().preampDb} dB · FIR：${if(meters.firActive) "运行" else if(config.fir.isEmpty()) "关闭" else meters.firReason.ifBlank { "等待 PCM" }} · 峰值/RMS：${"%.3f / %.3f".format(Locale.ROOT,meters.peak,meters.rms)} · 削波计数：${meters.clippedSamples}")
+            if(meters!=null) appendLine("前级：${if(config.eqBypass) 0.0 else config.preset().preampDb} dB · FIR：${if(meters.firActive) "运行" else if(config.fir.isEmpty()) "关闭" else meters.firReason.ifBlank { "等待 PCM" }} · 峰值/RMS：${"%.3f / %.3f".format(Locale.ROOT,meters.peak,meters.rms)} · 削波计数：${meters.clippedSamples}")
             appendLine("应用 AudioTrack：$path · ${hz(cfg?.sampleRate)} / ${if(mask==0) "未知声道" else ch(Integer.bitCount(mask))}")
             appendLine("AudioTrack 实际路由：${routeName(routed)}；此轨直通能力：${when(decl){true->"系统声明可用";false->"系统未声明可用";else->"未知"}}")
             appendLine("应用采样率变化：${if(raw==null||cfg==null||raw.sampleRate<=0) "未知" else if(raw.sampleRate==cfg.sampleRate) "未观察到" else "是"}")
+            publicError?.let { appendLine("播放错误：$it") }
             append("设备最终位深/采样率、厂商音效及功放对象呈现：未知；不能据此认定 bit-perfect。")
         }
         return Bundle().apply {
@@ -183,7 +195,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
             putInt("dspChannels",meters?.channels ?: 0)
             val live = p.isPlaying && cfg!=null && meters!=null && meters.sampleRate>0
             if(live && meters!=null) { putDouble("dspPeak",meters.peak); putDouble("dspRms",meters.rms) }
-            putDoubleArray("spectrumDb",if (live && wantSpectrum) dsp?.spectrumDb(32) ?: DoubleArray(0) else DoubleArray(0)); putString("effectsJson",config.effectsJson); putString("firSha256",config.fir); putDouble("firGainDb",config.firGain); putInt("firTrimFrames",config.firTrim)
+            putDoubleArray("spectrumDb",if (live && wantSpectrum) dsp?.spectrumDb(32) ?: DoubleArray(0) else DoubleArray(0)); putBoolean("eqBypass",config.eqBypass); putString("effectsJson",config.effectsJson); putString("firSha256",config.fir); putDouble("firGainDb",config.firGain); putInt("firTrimFrames",config.firTrim)
         }
     }
     companion object {
