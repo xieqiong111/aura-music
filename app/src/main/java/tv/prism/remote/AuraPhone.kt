@@ -57,7 +57,7 @@ internal class AuraPhone(
                     p.volume=v
                     ok().put("volume", (v*100).toInt()).toString()
                 }
-                "browse","open","page","play","queue","playPage","favorite","createPlaylist",
+                "browse","open","page","play","queue","playPage","playAlbum","favorite","createPlaylist",
                 "renamePlaylist","deletePlaylist","addToPlaylist","removeFromPlaylist" -> library(client,op,b)
                 else -> fail("未知操作")
             }
@@ -167,6 +167,19 @@ internal class AuraPhone(
             "play" -> play(listOf(r.songs[b.getInt("index")]))
             "queue" -> enqueue(r.songs[b.getInt("index")])
             "playPage" -> {require(r.songs.isNotEmpty());play(r.songs)}
+            "playAlbum" -> {
+                require(r.kind==FnKind.ALBUM_TRACKS)
+                // Fetch every album page or refuse; never silently present a truncated queue as a full album.
+                val songs=ArrayList<Song>()
+                var page=1
+                do {
+                    val part=api.browse(r.kind,page,"",r.parent)
+                    stillCurrent();songs+=part.tracks
+                    require(songs.size<=3000 && (!part.hasMore || (part.tracks.isNotEmpty() && page<50)))
+                    page++
+                } while(part.hasMore)
+                require(songs.isNotEmpty());play(songs)
+            }
             "favorite" -> api.favorite(r.songs[b.getInt("index")], b.getBoolean("enabled"))
             "renamePlaylist","deletePlaylist" -> {
                 require(r.kind==FnKind.PLAYLISTS);val (id,next)=r.groups[b.getInt("index")];require(next==FnKind.PLAYLIST_TRACKS)

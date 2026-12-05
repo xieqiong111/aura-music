@@ -2791,7 +2791,7 @@
   function auButton(parent,label,cb){var el=document.createElement("button");el.type="button";el.textContent=label;el.addEventListener("click",cb);parent.appendChild(el);}
   function auBrowse(op,params){var n=++auSeq;return au(op,params).then(function(r){if(!r.ok||!r.ref||n!==auSeq)return;auItems=r;var parent=$("aura-results");parent.textContent="";
     $("aura-page").textContent=(auKinds[r.kind]||"子目录")+" · 第 "+r.page+" 页";
-    $("aura-prev").disabled=r.page<=1;$("aura-next").disabled=!r.more;$("aura-play").disabled=!r.songs.length;
+    $("aura-prev").disabled=r.page<=1;$("aura-next").disabled=!r.more;$("aura-play").disabled=!r.songs.length;$("aura-play").textContent=r.kind==="ALBUM_TRACKS"?"播放整张专辑":"播放本页";
     r.groups.forEach(function(title,i){var row=document.createElement("div");row.className="nav";parent.appendChild(row);
       auButton(row,title,function(){auBrowse("open",{ref:r.ref,index:i});});
       if(r.kind==="PLAYLISTS"){
@@ -2814,7 +2814,7 @@
   $("aura-search").onsubmit=function(e){e.preventDefault();auBrowse("browse",{kind:"SEARCH",query:$("aura-term").value});};
   $("aura-prev").onclick=function(){if(auItems)auBrowse("page",{ref:auItems.ref,step:-1});};
   $("aura-next").onclick=function(){if(auItems)auBrowse("page",{ref:auItems.ref,step:1});};
-  $("aura-play").onclick=function(){if(auItems)au("playPage",{ref:auItems.ref});};
+  $("aura-play").onclick=function(){if(auItems)au(auItems.kind==="ALBUM_TRACKS"?"playAlbum":"playPage",{ref:auItems.ref});};
   $("aura-create").onclick=function(){var n=window.prompt("新歌单名称");if(n&&n.trim())au("createPlaylist",{name:n.trim()}).then(function(x){if(x.ok){$("aura-kind").value="PLAYLISTS";$("aura-browse").click();}});};
   function auAudio(userAction){if(auDiagBusy||preview)return;auDiagBusy=true;auLastSync=Date.now();au("audio").then(function(r){
     if(r.ok){var last=auKnownMode;auKnownMode=r.mode||"";$("aura-diag").textContent=(r.text||"未知")+"\n播放器音量："+r.volume+"%";
