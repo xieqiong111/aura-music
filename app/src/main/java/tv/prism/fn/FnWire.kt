@@ -50,6 +50,39 @@ internal class FnWire(val client:OkHttpClient = OkHttpClient.Builder().followRed
         }.build()
     }
     fun raw(request:Request):Response = client.newCall(request).execute()
+    /** Temporary media redirects only. No DNS-to-LAN bounce, inherited cookies, authx or Range leakage to an arbitrary port. */
+    private val publicMedia by lazy {
+        client.newBuilder().proxy(java.net.Proxy.NO_PROXY).dns(object:okhttp3.Dns {
+            override fun lookup(hostname:String):List<InetAddress> {
+                val records=okhttp3.Dns.SYSTEM.lookup(hostname)
+                if(records.isEmpty() || records.any { a->a.isAnyLocalAddress || a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress ||
+                    a.isMulticastAddress || (a.address.size==16 && ((a.address[0].toInt() and 254)==252)) ||
+                    (a.address.size==4 && (a.address[0].toInt() and 255) in listOf(0,100,127,192,198)) })
+                    throw java.net.UnknownHostException("拒绝非公网媒体跳转")
+                return records
+            }
+        }).build()
+    }
+    fun media(request:Request,base:HttpUrl,token:String,relay:Boolean,range:String?):Response {
+        var result=raw(request)
+        var external=false
+        repeat(4) {
+            if(!result.isRedirect) return result
+            val to=result.header("Location")?.let(result.request.url::resolve);result.close()
+            if(to==null || to.username.isNotEmpty() || to.password.isNotEmpty() || to.fragment!=null)
+                throw IOException("媒体跳转地址无效")
+            val same=to.scheme==base.scheme && to.host==base.host && to.port==base.port && to.encodedPath.startsWith(base.encodedPath)
+            if(same && !external) { result=raw(this.request(to,token=token,relay=relay,range=range)) }
+            else {
+                if(!to.isHttps || to.port!=443) throw IOException("仅允许 HTTPS 公网临时音频地址")
+                external=true
+                val clean=Request.Builder().url(to).apply { if(range!=null) header("Range",range) }.build()
+                result=try {publicMedia.newCall(clean).execute()} catch(e:IOException) {throw IOException("临时音频地址无法连接")}
+            }
+        }
+        if(!result.isRedirect) return result
+        result.close();throw IOException("媒体跳转次数过多")
+    }
     fun json(request:Request):JSONObject = raw(request).use { decode(it) }
     fun decode(r:Response):JSONObject {
         if(r.code==401) throw FnUnauthorized()

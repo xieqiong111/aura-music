@@ -36,6 +36,8 @@ internal fun MainActivity.AuraLibraryPage(entry: Modifier) {
     var servers by remember { mutableStateOf(repo.servers()) }
     var server by remember { mutableStateOf(repo.activeId) }
     var manage by remember { mutableStateOf(server == null) }
+    var cacheSize by remember(server) { mutableIntStateOf(0) }
+    LaunchedEffect(server) { val id=server; cacheSize=if(id==null) 0 else withContext(Dispatchers.IO) { repo.cacheLimitMiB(id) } }
     var audio by remember { mutableStateOf(false) }
     var history by remember(server) { mutableStateOf(listOf(FnLocation(FnKind.TRACKS,"全部歌曲"))) }
     var search by remember { mutableStateOf("") }
@@ -93,6 +95,10 @@ internal fun MainActivity.AuraLibraryPage(entry: Modifier) {
             },entry)
             PrismAction("音频链路 · DSP", { audio = true })
             if (!manage && server != null) PrismAction("刷新", { seq++ })
+            if(manage && server != null) PrismAction("原始流缓存："+(if(cacheSize==0) "关闭" else "${cacheSize} MiB"), {
+                val id=server ?: return@PrismAction; val limits=listOf(0,64,256,512); val value=limits[(limits.indexOf(cacheSize)+1)%limits.size]
+                op { withContext(Dispatchers.IO){ repo.setCacheLimitMiB(id,value) }; cacheSize=value }
+            },enabled=!busy)
         } }
         if (problem.isNotBlank()) item { Text(problem,color=c.danger,fontSize=14.sp) }
         if (manage || server == null) {

@@ -79,7 +79,7 @@ private class PrismMediaSourceFactory(private val context: Context) : MediaSourc
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(config?.headers.orEmpty())
         val upstream: DataSource.Factory = if (mediaItem.localConfiguration?.uri?.host == tv.prism.fn.FnMusic.HOST)
-            DataSource.Factory { tv.prism.fn.FnMediaDataSource(context) } else DefaultDataSource.Factory(context, http)
+            DataSource.Factory { tv.prism.fn.FnCachedSource(context) } else DefaultDataSource.Factory(context, http)
         val cipher = config?.cipher
         val dataSources = if (cipher == null) upstream else DataSource.Factory { QmcDataSource(upstream.createDataSource(), cipher) }
         val extractors = androidx.media3.extractor.DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)

@@ -19,14 +19,24 @@ data class FnGroup(val id:String,val name:String,val next:FnKind,val artwork:Str
 data class FnPage(val tracks:List<Song> = emptyList(), val groups:List<FnGroup> = emptyList(),val hasMore:Boolean=false)
 
 class FnMusic private constructor(context:Context) {
-    private val vault=FnVault(context.applicationContext)
+    private val app=context.applicationContext
+    private val vault=FnVault(app)
+    init { Thread({runCatching {
+            val limits=vault.access { root-> root.keys().asSequence().mapNotNull { key-> root.optJSONObject(key)?.let {key to it.optInt("cacheMiB",0)} }.toMap() }
+            FnCaches.cleanOrphans(app,limits)
+        }}, "aura-fn-cache-sweep").start() }
+    fun cacheLimitMiB(serverId:String):Int = vault.access { it.optJSONObject(serverId)?.optInt("cacheMiB",0) ?: 0 }
+    fun setCacheLimitMiB(serverId:String,value:Int) {
+        require(value in listOf(0,64,256,512));vault.access(true) {it.getJSONObject(serverId).put("cacheMiB",value)}
+        if(value==0) Thread({runCatching {FnCaches.purge(app,serverId)}},"aura-fn-cache-purge").start()
+    }
     private val wire=FnWire()
     private val sessions=ConcurrentHashMap<String,Any>()
     private fun snapshot(id:String):JSONObject=vault.access { it.optJSONObject(id) ?: throw IOException("服务器已移除") }
     val activeId:String? get()=vault.access { it.optString("active").ifEmpty { null } }
     fun servers():List<FnServer> = vault.access { s->s.keys().asSequence().mapNotNull { id->s.optJSONObject(id)?.let { FnServer(id,it.getString("label"),it.getString("input")) } }.sortedBy { it.label }.toList() }
     fun select(id:String) { vault.access(true) { require(it.has(id) && it.optJSONObject(id)!=null); it.put("active",id) } }
-    fun remove(id:String) { vault.access(true) { it.remove(id); if(it.optString("active")==id) { it.remove("active"); it.keys().asSequence().firstOrNull { k->it.optJSONObject(k)!=null }?.let { next->it.put("active",next) } } }; sessions.remove(id) }
+    fun remove(id:String) { vault.access(true) { it.remove(id); if(it.optString("active")==id) { it.remove("active"); it.keys().asSequence().firstOrNull { k->it.optJSONObject(k)!=null }?.let { next->it.put("active",next) } } }; sessions.remove(id);Thread({runCatching {FnCaches.purge(app,id)}},"aura-fn-cache-remove").start() }
     private fun login(s:JSONObject) {
         val data=JSONObject().put("username",s.getString("username")).put("password",s.getString("digest")).put("deviceId",s.getString("device"))
         val url=wire.api(s.getString("base").toHttpUrl(),"user/password-login")
@@ -67,7 +77,11 @@ class FnMusic private constructor(context:Context) {
         require(item.isNotBlank() && item.length<=2048); var s=snapshot(id)
         val path=if(cover) "static/cover" else "track/stream"
         val p=if(cover) mapOf("coverId" to item,"size" to "512") else mapOf("guid" to item)
-        fun once()=wire.raw(wire.request(wire.api(s.getString("base").toHttpUrl(),path,p),token=s.getString("token"),relay=s.optBoolean("relay"),range=range))
+        fun once():Response {
+            val base=s.getString("base").toHttpUrl();val token=s.getString("token");val relay=s.optBoolean("relay")
+            val request=wire.request(wire.api(base,path,p),token=token,relay=relay,range=range)
+            return if(cover) wire.raw(request) else wire.media(request,base,token,relay,range)
+        }
         val r=once()
         if(r.code!=401) return r
         r.close(); s=recover(id,s.getString("token")); return once()
