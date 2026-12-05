@@ -51,6 +51,7 @@ public final class DspPreset {
     /** Strict APO/AutoEq subset. No includes, file access, shell commands, or silent feature dropping. */
     public static DspPreset parseApo(String text) {
         if(text==null||text.length()>65536) throw new IllegalArgumentException("max 64 KiB EQ text");
+        String lower=text.trim().toLowerCase(Locale.ROOT);if(lower.startsWith("frequency,")||lower.startsWith("frequency ")||lower.startsWith("frequency\t")||lower.startsWith("hz,")||lower.startsWith("hz ")||lower.startsWith("hz\t"))return parseTable(text);
         double pre=0; boolean any=false,sawPre=false; int lineNo=0; List<Band> out=new ArrayList<>();
         for(String raw:text.replace("\ufeff","").split("\\r?\\n")) {
             lineNo++; String s=raw.split("#",2)[0].trim(); if(s.isEmpty())continue;
@@ -73,6 +74,17 @@ public final class DspPreset {
         }
         if(!any) throw new IllegalArgumentException("empty EQ");
         return new DspPreset(out,pre);
+    }
+    /** Compact table import: header "frequency,gain,q" (or whitespace), followed by peak filters. */
+    public static DspPreset parseTable(String text) {
+        if(text==null||text.length()>65536)throw new IllegalArgumentException("max 64 KiB");
+        String[] rows=text.trim().split("\\r?\\n");if(rows.length<2)throw new IllegalArgumentException("empty PEQ table");
+        if(!rows[0].trim().matches("(?i)(?:frequency|hz)(?:\\s*,\\s*|\\s+)gain(?:db)?(?:\\s*,\\s*|\\s+)q"))throw new IllegalArgumentException("expected frequency,gain,q");
+        List<Band> b=new ArrayList<>();for(int i=1;i<rows.length;i++){String line=rows[i].split("#",2)[0].trim();if(line.isEmpty())continue;
+            String[] cols=line.split("(?:\\s*,\\s*|\\s+)");if(cols.length!=3)throw new IllegalArgumentException("malformed PEQ table row "+(i+1));
+            b.add(new Band(Type.PEAK,Double.parseDouble(cols[0]),Double.parseDouble(cols[1]),Double.parseDouble(cols[2]),true));
+            if(b.size()>32)throw new IllegalArgumentException("max 32 EQ bands");}
+        if(b.isEmpty())throw new IllegalArgumentException("empty PEQ table");return new DspPreset(b,0);
     }
     public String toApo() {
         StringBuilder sb=new StringBuilder("Preamp: ").append(preampDb).append(" dB\n");

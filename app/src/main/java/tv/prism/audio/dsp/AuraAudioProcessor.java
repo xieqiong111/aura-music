@@ -15,6 +15,7 @@ public final class AuraAudioProcessor extends BaseAudioProcessor {
     }
     private DspPreset preset=DspPreset.flat(); private DspEffects effects=DspEffects.off();private double replayDb,irGain;private WavImpulse impulse;private int trim;
     private volatile int fs,ch,pcm;private final java.util.concurrent.atomic.AtomicReference<Job> pending=new java.util.concurrent.atomic.AtomicReference<>();private PcmChain active,old;
+    private long measuredFrames=0,measuredNanos=0;private int slowWindows=0;
     private int ramp,progress;private double[] in=new double[0],cur=new double[0],prev=new double[0];
     private final SpectrumTap spectrum=new SpectrumTap();
     private volatile double peak,rms;private volatile long clips;private volatile boolean fir;private volatile String firReason="";
@@ -50,7 +51,7 @@ public final class AuraAudioProcessor extends BaseAudioProcessor {
         fs=Math.max(0,inputAudioFormat.sampleRate);ch=Math.max(0,inputAudioFormat.channelCount);pcm=inputAudioFormat.encoding;
         if(fs>0&&ch>0){active=chain(preset,effects,replayDb,impulse,irGain,trim,false);in=new double[ch];cur=new double[ch];prev=new double[ch];}
         else active=null;
-        old=null;pending.set(null);ramp=Math.max(1,fs/50);progress=0;peak=rms=0;clips=0;spectrum.clear();
+        old=null;pending.set(null);measuredFrames=measuredNanos=0;slowWindows=0;ramp=Math.max(1,fs/50);progress=0;peak=rms=0;clips=0;spectrum.clear();
         fir=active!=null&&active.firActive;firReason=active==null?"":active.firReason;
     }
     @Override protected synchronized void onReset(){active=old=null;pending.set(null);fs=ch=pcm=0;in=cur=prev=new double[0];peak=rms=0;clips=0;spectrum.clear();fir=false;firReason="";}
@@ -62,8 +63,8 @@ public final class AuraAudioProcessor extends BaseAudioProcessor {
         // At most two live banks during a 20-ms transition. Coalesce faster updates.
         // Nonblocking transfer: a control-thread FFT build never stalls the audio callback.
         if(old==null){Job p=pending.getAndSet(null);
-            if(p!=null){old=active;active=p.chain;progress=0;fir=active.firActive;firReason=active.firReason;}}
-        double max=0,power=0;long clipped=0;spectrum.begin();
+            if(p!=null){slowWindows=0;measuredFrames=measuredNanos=0;old=active;active=p.chain;progress=0;fir=active.firActive;firReason=active.firReason;}}
+        long startNanos=active.firRunning()&&fir?System.nanoTime():0;double max=0,power=0;long clipped=0;spectrum.begin();
         while(input.hasRemaining()){
             for(int c=0;c<ch;c++){double x=width==4?input.getFloat():input.getShort()/32768.0;in[c]=Double.isNaN(x)||Double.isInfinite(x)?0:x;}
             active.frame(in,cur);if(old!=null){old.frame(in,prev);double w=(++progress)/(double)ramp;
@@ -74,5 +75,12 @@ public final class AuraAudioProcessor extends BaseAudioProcessor {
             }
         }
         spectrum.end();peak=max;rms=Math.sqrt(power/(size/width));clips+=clipped;out.flip();
+        // Observe this device, not just a tap-count estimate. Three consecutive 250-ms windows
+        // using >70% of real-time budget request a smooth FIR-only bypass; never silently truncate the IR.
+        if(startNanos!=0){
+            measuredFrames+=size/(width*ch);measuredNanos+=System.nanoTime()-startNanos;
+            if(measuredFrames>=fs/4){double budget=1e9*measuredFrames/fs;slowWindows=measuredNanos>.70*budget?slowWindows+1:0;
+                measuredFrames=measuredNanos=0;if(slowWindows>=3){active.reduceLoad();fir=false;firReason="FIR CPU budget exceeded; bypassed";}}
+        }
     }
 }

@@ -13,6 +13,11 @@ public final class DspJson {
     private static double numeric(JSONObject o,String key)throws JSONException { Object v=o.get(key); if(!(v instanceof Number))throw new JSONException("Expected number: "+key);return ((Number)v).doubleValue(); }
     public static DspPreset parse(String text) {
         if(text==null||text.length()>65536)throw new IllegalArgumentException("max 64 KiB");
+        boolean quoted=false,escaped=false;int depth=0;
+        for(int i=0;i<text.length();i++){char c=text.charAt(i);if(quoted){if(escaped)escaped=false;else if(c=='\\')escaped=true;else if(c=='"')quoted=false;}
+            else if(c=='"')quoted=true;else if(c=='{'||c=='['){if(++depth>5)throw new IllegalArgumentException("EQ JSON nesting");}
+            else if(c=='}'||c==']'){if(--depth<0)throw new IllegalArgumentException("EQ JSON nesting");}}
+        if(quoted||depth!=0)throw new IllegalArgumentException("EQ JSON structure");
         try{
             JSONTokener tk=new JSONTokener(text); Object root=tk.nextValue(); if(!(root instanceof JSONObject)||tk.nextClean()!=0)throw new JSONException("Expected one EQ object");
             JSONObject o=(JSONObject)root; only(o,"version","preampDb","bands");

@@ -15,6 +15,9 @@ final class PcmChain {
     private final DspEffects effects;
     private final double feedAlpha,limit,release,attack,threshold;
     private double lowL,lowR,env,attenuation=1;
+    private int fadeFir=-1; // -1 wet, positive ramp to dry; zero no longer computes convolution
+    boolean firRunning(){return firActive&&fadeFir!=0;}
+    void reduceLoad(){if(firActive&&fadeFir<0)fadeFir=Math.max(1,sampleRate/100);}
     PcmChain(int rate,int channels,DspPreset preset,DspEffects effects,double replayDb,WavImpulse impulse,double irGain,int trim,boolean rejectInvalidFir){
         this.sampleRate=rate;this.channels=channels;this.effects=effects;
         DspPreset.valid(channels,1,32,"PCM channels");DspPreset.valid(rate,4000,768000,"sample rate");
@@ -37,8 +40,9 @@ final class PcmChain {
         for(int c=0;c<channels;c++){
             double x=input[mapping[c]]*gain*channelGain[c];double[] a=z1[c],b=z2[c];
             for(int k=0;k<filters.length;k++){Biquad h=filters[k];double y=h.b0*x+a[k];a[k]=h.b1*x-h.a1*y+b[k];b[k]=h.b2*x-h.a2*y;x=y;}
-            if(conv!=null)x=conv[c].sample(x);out[c]=x;
+            if(conv!=null&&fadeFir!=0){double wet=conv[c].sample(x);x=fadeFir<0?wet:x+(wet-x)*(fadeFir/(double)Math.max(1,sampleRate/100));}out[c]=x;
         }
+        if(fadeFir>0)fadeFir--;
         if(channels==2){
             double l=out[0],r=out[1];
             if(effects.crossfeed!=0){lowL+=feedAlpha*(l-lowL);lowR+=feedAlpha*(r-lowR);double a=effects.crossfeed*.5;out[0]=(l+a*lowR)/(1+a);out[1]=(r+a*lowL)/(1+a);}

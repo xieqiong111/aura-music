@@ -1,0 +1,19 @@
+PASS APO + actual biquad amplitude + gain recommendation
+PASS malformed, oversized, unsupported imports rejected atomically
+PASS 168 sine transfer probes: all 7 filters × 6 sample rates × 4 frequencies, max error 1.2235545909788925E-11 dB
+PASS 27 GEQ banks (10, 15 and 31 bands × 9 editable shapes)
+PASS Nyquist clamp under 32 kHz stream
+PASS flat PCM identity / channel independence
+PASS zero-latency partitioned FFT vs linear reference (9 lengths), max error 6.522560269672795E-16
+PASS stereo IR WAV, gain preservation, sample-rate adaptation + optional delay trim
+PASS malformed IR/nonfinite/CPU budget failure & explicit channel mismatch
+PASS ReplayGain track/album separation & peak guarded gain
+PASS mapping, polarity, independent gain, mono and no-lookahead limiter ceiling
+PASS linked DRC transfer and bounded stereo crossfeed
+PASS on-demand spectral dBFS and flush
+PASS compact PEQ table and overload FIR-only transition
+TOTAL 14 suites; CPU/JVM only, not TV/hardware validation.
+PASS all 65,536 PCM16 integer codes through real Media3 BaseAudioProcessor
+PASS live -12 dB transition: max sample delta 8/32768 (20 ms)
+PASS PCM-float meters, clipping and spectrum after real Media3 format change
+PASS encoded input rejected, EOS and reset; no simulated hardware claims.

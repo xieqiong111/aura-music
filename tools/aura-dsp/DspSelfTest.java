@@ -61,6 +61,10 @@ public final class DspSelfTest {
         PcmChain lim=bank(48000,2,DspPreset.flat(),new DspEffects(0,true,0,null,null,null,true,-6,-18,1),null);in[0]=3;in[1]=2;lim.frame(in,out);near(out[0],Math.pow(10,-6/20.0),1e-12,"instant linked limiter ceiling");near(out[0],out[1],0,"mono");suite("mapping, polarity, independent gain, mono and no-lookahead limiter ceiling");
         PcmChain drc=bank(48000,1,DspPreset.flat(),new DspEffects(0,false,0,null,null,null,false,-1,-20,4),null);double[] one={1},yo={0};for(int k=0;k<48000;k++)drc.frame(one,yo);near(20*Math.log10(yo[0]),-15,.001,"compressor static level");
         PcmChain feed=bank(48000,2,DspPreset.flat(),new DspEffects(0,false,1,null,null,null,false,-1,-18,1),null);in[0]=1;in[1]=0;for(int k=0;k<1000;k++)feed.frame(in,out);near(out[1],1.0/3,.001,"crossfeed low frequency coupling");suite("linked DRC transfer and bounded stereo crossfeed");
+        SpectrumTap tap=new SpectrumTap();int bins=32,at=14;double minimum=Math.max(20,48000.0/2048),freq=minimum*Math.pow(20000/minimum,at/(bins-1.0));tap.begin();for(int i=0;i<4096;i++)tap.append(.5*Math.sin(2*Math.PI*i*freq/48000));tap.end();
+        double[] db=tap.analyze(48000,bins);near(db[at],20*Math.log10(.5),.02,"spectrum amplitude");tap.clear();ck(tap.analyze(48000,32).length==0,"stale spectrum");suite("on-demand spectral dBFS and flush");
+        DspPreset table=DspPreset.parseApo("frequency,gain,q\n1000,2.5,1.2");near(table.responseDb(48000,1000),2.5,1e-9,"compact PEQ");
+        PcmChain load=bank(48000,1,DspPreset.flat(),DspEffects.off(),WavImpulse.read(impulse(new float[][]{{.5f}},48000)));load.reduceLoad();double[] xx={1},vv={0};load.frame(xx,vv);near(vv[0],.5,1e-12,"load fade starts wet");for(int i=0;i<480;i++)load.frame(xx,vv);near(vv[0],1,1e-12,"load fallback dry");ck(!load.firRunning(),"overload bypassed");suite("compact PEQ table and overload FIR-only transition");
         System.out.println("TOTAL "+suites+" suites; CPU/JVM only, not TV/hardware validation.");
     }
 }
