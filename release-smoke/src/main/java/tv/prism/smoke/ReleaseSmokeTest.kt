@@ -170,7 +170,7 @@ class ReleaseSmokeTest {
         val intent = (pm.getLeanbackLaunchIntentForPackage(TARGET_PACKAGE)
             ?: pm.getLaunchIntentForPackage(TARGET_PACKAGE)
             ?: Intent(Intent.ACTION_MAIN).apply {
-                setClassName(TARGET_PACKAGE, "$TARGET_PACKAGE.MainActivity")
+                setClassName(TARGET_PACKAGE, "tv.prism.MainActivity")
             })
             .apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
