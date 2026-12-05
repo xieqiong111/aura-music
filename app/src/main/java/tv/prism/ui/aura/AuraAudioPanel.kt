@@ -137,7 +137,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                     SettingsCard("ReplayGain","使用音轨已有标签") {
                         val active=snap?.getString("replayMode","OFF")?:"OFF"
                         SettingsRow("响度策略","专辑模式保留同一张专辑各曲之间的相对响度。") {
-                            replayLabels.forEach{(v,title)->SettingsChip(title,active==v,{dsp(changes("replayMode" to v))})}
+                            replayLabels.forEach{(v,title)->SettingsChip(title,active==v,{if(v=="OFF") send(changes("replayMode" to v)) else dsp(changes("replayMode" to v))})}
                         }
                     }
                     PcmOptions(snap?.getString("effectsJson"),snap?.getInt("dspChannels",0)?:0,::dsp)
@@ -145,7 +145,8 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                     Hint("系统或功放的实际输出以设备显示为准；选择一种模式并不代表当前音轨已按该路径输出。")
                 }
                 1 -> if(preset==null) Hint("暂未收到有效 EQ 配置") else
-                    EqSection(preset,rate,::applyPreset)
+                    EqSection(preset,rate,mode!="DSP",snap?.getBoolean("eqBypass")?:false,
+                        {dsp(Bundle().apply{putBoolean("eqBypass",it)})},::applyPreset)
                 2 -> {
                     SettingsCard("EQ 预设库","保存在本机") {
                         SettingsRow("保存当前 EQ",onActivate={preset?.let{editName=NameEdit("保存预设",it)}}) {ChipValue("新建")}

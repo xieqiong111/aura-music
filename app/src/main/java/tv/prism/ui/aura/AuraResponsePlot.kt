@@ -15,16 +15,18 @@ import androidx.tv.material3.Text
 import tv.prism.audio.dsp.DspPreset
 import tv.prism.ui.widgets.LocalPrismColors
 import kotlin.math.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Log frequency scale, measured filter transfer function including preamp. No synthetic spectrum bars. */
 @Composable internal fun AuraResponsePlot(preset:DspPreset, liveRate:Int) {
     val c=LocalPrismColors.current
     val rate=liveRate.takeIf { it in 8000..768000 } ?: 48000
     val hi=min(20_000.0, rate*0.499)
-    val y=remember(preset,rate) { DoubleArray(193) { j ->
+    val y by key(preset,rate) { produceState<DoubleArray>(initialValue=doubleArrayOf()) { value=withContext(Dispatchers.Default) { DoubleArray(193) { j ->
         val db=preset.responseDb(rate,20.0*(hi/20.0).pow(j/192.0))
         if(db.isFinite()) db.coerceIn(-30.0,30.0) else -30.0
-    } }
+    } } } }
     Text(if(liveRate==rate) "综合频响  ·  当前 DSP 输入 ${rate} Hz" else "综合频响预览  ·  假设 48 kHz，当前 PCM 采样率未知", color=c.muted,fontSize=13.sp)
     Canvas(Modifier.fillMaxWidth().height(105.dp).semantics { contentDescription="综合频响 ±30 分贝，包含前级增益；横轴为对数频率" }) {
         val w=size.width; val h=size.height

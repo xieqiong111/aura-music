@@ -14,6 +14,8 @@ import tv.prism.audio.dsp.DspPreset
 import tv.prism.ui.widgets.*
 import java.util.Locale
 import kotlin.math.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val fLabels=mapOf(DspPreset.Type.PEAK to "峰值",DspPreset.Type.LOW_SHELF to "低架",DspPreset.Type.HIGH_SHELF to "高架",
     DspPreset.Type.HIGH_PASS to "高通",DspPreset.Type.LOW_PASS to "低通",DspPreset.Type.NOTCH to "陷波",DspPreset.Type.BAND_PASS to "带通")
@@ -24,7 +26,7 @@ private fun DspPreset.replace(i:Int,b:DspPreset.Band):DspPreset =
 private fun DspPreset.Band.changed(t:DspPreset.Type=type,f:Double=hz,g:Double=gainDb,w:Double=q,on:Boolean=enabled) =
     DspPreset.Band(t,f,g,w,on)
 
-@Composable internal fun EqSection(p:DspPreset,liveRate:Int,applyPreset:(DspPreset)->Unit) {
+@Composable internal fun EqSection(p:DspPreset,liveRate:Int,modeBypassed:Boolean,eqBypass:Boolean,setBypass:(Boolean)->Unit,applyPreset:(DspPreset)->Unit) {
     var choice by remember { mutableStateOf("") }
     var idx by rememberSaveable { mutableIntStateOf(0) }
     var geqCount by rememberSaveable { mutableIntStateOf(10) }
@@ -35,13 +37,15 @@ private fun DspPreset.Band.changed(t:DspPreset.Type=type,f:Double=hz,g:Double=ga
     val b=p.bands.getOrNull(i)
     val rate=liveRate.takeIf { it in 8000..768000 } ?: 48000
     val fmax=min(20000.0,rate*.499)
-    val safe=remember(p,rate){p.suggestedPreampDb(rate)}
+    val safe by key(p,rate){produceState<Double?>(initialValue=null){value=withContext(Dispatchers.Default){p.suggestedPreampDb(rate)}}}
     SettingsCard("响应曲线","PEQ / GEQ 共用单一滤波器组") {
+        PrismSwitchRow("全局旁路 EQ",eqBypass,setBypass,description="保留各段参数，旁路 EQ 与前级；不改变 FIR、ReplayGain 和声道设置。")
+        if(modeBypassed||eqBypass)Hint("当前 EQ 不参与输出；下图是配置预览。")
         Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {AuraResponsePlot(p,liveRate)}
         Stepper("前级增益",one(p.preampDb)+" dB",{applyPreset(DspPreset(p.bands,(p.preampDb-.5).coerceAtLeast(-30.0)))},
             {applyPreset(DspPreset(p.bands,(p.preampDb+.5).coerceAtMost(12.0)))})
         SettingsRow("负前级建议","基于当前滤波器频响估算，不包含 FIR、音量归一化及音源峰值。",
-            onActivate={applyPreset(DspPreset(p.bands,safe))}){ Value("使用 ${one(safe)} dB") }
+            onActivate=safe?.let{v -> {applyPreset(DspPreset(p.bands,v))} }){ Value(safe?.let{"使用 ${one(it)} dB"} ?: "计算中") }
     }
     SettingsCard("参数均衡器","${p.bands.size} / 32 段") {
         if(b!=null) {
