@@ -1,0 +1,1 @@
+Copyright 2026 seasonyuu and FnMusic contributors. FnSign.kt was adapted from seasonyuu/FnMusic core/network Authx.kt, commit a5758c395ef89df28e8c9bf9bb98476d7161f536; modifications: independent package and signer only. Apache License, Version 2.0; see FnMusic-Apache-2.0.txt.

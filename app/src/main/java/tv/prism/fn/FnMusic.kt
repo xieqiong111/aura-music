@@ -94,9 +94,33 @@ class FnMusic private constructor(context:Context) {
         val (id,guid)=origin(song)
         val d=api(id,"lyric/list",mapOf("trackGUID" to guid)); val all=d.optJSONArray("list").objects()
         val chosen=all.firstOrNull { it.s("guid")==d.s("preferred") && it.s("content").isNotBlank() } ?: all.firstOrNull { it.s("content").isNotBlank() }
-        chosen?.let { FnLyric(it.s("content"),it.s("translation").ifBlank { it.s("translationContent") },it.s("romanization")) }
+        chosen?.let {
+            val offset=it.optLong("offset").coerceIn(-3600000,3600000)
+            fun shift(txt:String):String {
+                if(offset==0L || txt.isBlank() || txt.trimStart().startsWith("<")) return txt
+                val tag=Regex("\\[offset:([+-]?\\d+)]",RegexOption.IGNORE_CASE)
+                val old=tag.find(txt)?.groupValues?.get(1)?.toLongOrNull()?.coerceIn(-3600000,3600000) ?:0L
+                return "[offset:${old+offset}]\n"+tag.replace(txt,"")
+            }
+            FnLyric(shift(it.s("content")),shift(it.s("translation").ifBlank { it.s("translationContent") }),shift(it.s("romanization")))
+        }
     }
     suspend fun lyrics(song:Song):String?=lyricParts(song)?.text
+    // Parent calls on source resolution, not for every browse row. Optional metadata cannot block playback on failure.
+    internal suspend fun prepare(song:Song):JSONObject {
+        val (server,guid)=origin(song)
+        if((song.data.optJSONObject("fnSource")?.length() ?: 0)==0 && !song.data.optBoolean("fnSpecChecked")) {
+            val meta=try {withContext(Dispatchers.IO){api(server,"track/metadata",mapOf("guid" to guid))}} catch(e:kotlinx.coroutines.CancellationException){throw e} catch(_:IOException){null}
+            val spec=meta?.optJSONObject("audioSpec") ?: meta?.optJSONObject("track")?.optJSONObject("audioSpec")
+            if(spec!=null) {
+                val src=JSONObject()
+                for(k in listOf("format","codec","size","sampleRate","bitDepth","channel","bitrate")) if(!spec.isNull(k))src.put(k,spec.opt(k))
+                song.data.put("fnSource",src)
+            }
+            song.data.put("fnSpecChecked",true)
+        }
+        return mediaSource(song)
+    }
     suspend fun favorite(song:Song,enabled:Boolean):Unit = withContext(Dispatchers.IO) {
         val (id,guid)=origin(song); api(id,if(enabled) "favorite-track/create" else "favorite-track/delete",body=JSONObject().put("trackGUID",guid)); Unit
     }

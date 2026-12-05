@@ -27,8 +27,9 @@ internal class FnVault(context: Context) {
     }
     fun <T> access(write:Boolean=false, block:(JSONObject)->T):T = synchronized(this) {
         RandomAccessFile(lock, "rw").use { handle -> handle.channel.lock().use {
-            val state = if (!file.baseFile.exists()) JSONObject() else {
-                val bytes = file.readFully()
+            val state = run {
+                val bytes = try { file.readFully() } catch(_:java.io.FileNotFoundException) {null}
+                if(bytes==null) return@run JSONObject()
                 check(bytes.size in 29..4194304) { "账号存储损坏" }
                 val cipher=Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOfRange(0,12)))

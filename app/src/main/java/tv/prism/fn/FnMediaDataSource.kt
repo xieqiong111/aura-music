@@ -30,6 +30,12 @@ class FnMediaDataSource(context:Context):BaseDataSource(true) {
         val range=if(start==0L && end==null) null else "bytes=$start-${end?:""}"
         val response=repo.openResource(uri.pathSegments[1],uri.pathSegments[2],cover=false,range=range)
         try {
+            val expected=dataSpec.httpRequestHeaders["X-Aura-Cache-Revision"]
+            if(expected!=null && response.isSuccessful) {
+                val size=if(response.code==206) response.header("Content-Range")?.substringAfterLast('/') else response.header("Content-Length")
+                val tag=response.header("ETag")?.takeIf {it.startsWith('"') && it.endsWith('"')} ?: response.header("Last-Modified")
+                if(size==null || tag==null || "$size:$tag"!=expected) throw IOException("音频内容已更改，需重新打开曲目")
+            }
             if(!response.isSuccessful) throw IOException("飞牛原始流 HTTP ${response.code}")
             if(start>0 && response.code!=206) throw IOException("服务器未接受 Range，无法定位到指定位置")
             val m=if(response.code==206) Regex("bytes (\\d+)-(\\d+)/(?:\\d+|\\*)",RegexOption.IGNORE_CASE).matchEntire(response.header("Content-Range").orEmpty()) ?: throw IOException("服务器返回的字节范围无效") else null
@@ -70,6 +76,6 @@ class FnCoverInterceptor(private val context:Context):Interceptor {
         val r=FnMusic.get(context).openResource(path[1],path[2],cover=true)
         // Only return an image; not an authentication HTML, error JSON, redirect, or cookie.
         if(!r.isSuccessful || r.body?.contentType()?.type!="image" || (r.body?.contentLength() ?: -1)>16*1024*1024) { val code=r.code;r.close();throw IOException("飞牛未返回可用封面 ($code)") }
-        return r.newBuilder().request(req).removeHeader("Set-Cookie").removeHeader("Location").build()
+        return r.newBuilder().request(req).networkResponse(null).priorResponse(null).cacheResponse(null).removeHeader("Set-Cookie").removeHeader("Location").build()
     }
 }

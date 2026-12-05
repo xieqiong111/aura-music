@@ -81,7 +81,7 @@ internal class FnCachedSource(private val context:Context):DataSource {
             // 1-byte validation also proves access now. If validator missing, use original stream without disk cache.
             val validator=repo.openResource(id,guid,false,"bytes=0-0").use { r->
                 if(r.code==401 || r.code==403) throw IOException("服务器未授权这首歌曲")
-                if(r.code!=206 || r.body?.contentType()?.type in listOf("text","image")) return@use null
+                if(r.code!=206 || r.body?.contentType()?.type in listOf("text","image") || r.body?.contentType()?.subtype?.contains("json")==true) return@use null
                 val size=Regex("bytes 0-0/(\\d+)",RegexOption.IGNORE_CASE).matchEntire(r.header("Content-Range").orEmpty())?.groupValues?.get(1) ?:return@use null
                 val tag=r.header("ETag")?.takeIf {it.startsWith('"') && it.endsWith('"')} ?: r.header("Last-Modified")?.takeIf(String::isNotBlank) ?:return@use null
                 "$size:$tag"
@@ -90,7 +90,8 @@ internal class FnCachedSource(private val context:Context):DataSource {
                 val cache=FnCaches.acquire(context,id,limit)
                 if(cache!=null) {
                     held=id
-                    spec=dataSpec.buildUpon().setKey(listOf(id,guid,validator).joinToString("|").sha256()).build()
+                    spec=dataSpec.buildUpon().setKey(listOf(id,guid,validator).joinToString("|").sha256())
+                        .setHttpRequestHeaders(dataSpec.httpRequestHeaders + ("X-Aura-Cache-Revision" to validator)).build()
                     source=CacheDataSource.Factory().setCache(cache).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                         .setUpstreamDataSourceFactory { FnMediaDataSource(context) }.createDataSource()
                 }
