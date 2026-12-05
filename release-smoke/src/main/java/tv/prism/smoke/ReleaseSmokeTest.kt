@@ -502,7 +502,7 @@ class ReleaseSmokeTest {
     }
 
     companion object {
-        private const val TARGET_PACKAGE = "tv.prism"
+        private const val TARGET_PACKAGE = "music.aura.tv"
         private const val ACTION_SKIP_TO_NEXT = 0x20L
     }
 }

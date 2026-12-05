@@ -50,7 +50,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
     var pending by remember(ctl) { mutableStateOf<Pending?>(null) }
     var editName by remember { mutableStateOf<NameEdit?>(null) }
     var deleteName by remember { mutableStateOf<String?>(null) }
-    var names by remember { mutableStateOf(AuraPanelIo.names(this)) }
+    var names by remember { mutableStateOf(AuraPanelIo.names(this@AuraAudioPanel)) }
     var selectedName by remember { mutableStateOf<String?>(null) }
     var pickIr by rememberSaveable { mutableStateOf(false) }
     val mode=snap?.getString("mode","") ?: ""
@@ -216,14 +216,14 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
             Input(n,{n=it.take(48)},"预设名称",Modifier.focusRequester(focus),manualKeyboard=true)
             if(error.isNotBlank()) Hint(error)
             SettingsButton("保存",{
-                try{AuraPanelIo.put(this,n.trim(),e.preset,e.old);names=AuraPanelIo.names(this);editName=null;notice="已保存预设"}
+                try{AuraPanelIo.put(this@AuraAudioPanel,n.trim(),e.preset,e.old);names=AuraPanelIo.names(this@AuraAudioPanel);editName=null;notice="已保存预设"}
                 catch(t:Exception){error=msg(t)}
             },primary=true)
         }
     }
     deleteName?.let { n->
         PrismConfirmDialog("删除预设？",n,"删除",{deleteName=null},{
-            AuraPanelIo.remove(this,n);names=AuraPanelIo.names(this);deleteName=null;notice="已删除本机预设"
+            AuraPanelIo.remove(this,n);names=AuraPanelIo.names(this@AuraAudioPanel);deleteName=null;notice="已删除本机预设"
         },destructive=true)
     }
 }
