@@ -66,7 +66,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
             while(true) {
                 val start=generation
                 if(!busy) try {
-                    val result=ctl.audioCommand(AuraCommands.snapshot)
+                    val result=ctl.audioCommand(AuraCommands.snapshot,Bundle().apply {putBoolean("spectrumRequested",section==3)})
                     if(!busy && start==generation) snap=Bundle(result).apply { putString("uiTrackId",ctl.currentMediaItem?.mediaId) }
                 } catch(e:CancellationException){ throw e }
                   catch(_:Exception){ if(!busy && start==generation) snap=null }
@@ -140,7 +140,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                             replayLabels.forEach{(v,title)->SettingsChip(title,active==v,{dsp(changes("replayMode" to v))})}
                         }
                     }
-                    PcmOptions(snap?.getString("effectsJson"),::dsp)
+                    PcmOptions(snap?.getString("effectsJson"),snap?.getInt("dspChannels",0)?:0,::dsp)
                     snap?.let{ AbOptions(it,::send) }
                     Hint("系统或功放的实际输出以设备显示为准；选择一种模式并不代表当前音轨已按该路径输出。")
                 }
@@ -172,6 +172,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                 3 -> {
                     val data=snap?.getString("text").orEmpty()
                     SettingsCard("Audio Signal Path","约每秒刷新") {
+                        snap?.let{ SpectrumReadout(it) }
                         if(data.isBlank()) Hint("当前没有可核实的链路信息。")
                         else data.lineSequence().filter { it.isNotBlank() }.take(80).forEach { line ->
                             Text(line,color=LocalPrismColors.current.foreground,fontSize=14.sp,lineHeight=21.sp,

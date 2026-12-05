@@ -199,6 +199,12 @@ internal fun audioMediaItem(song: Song, source: JSONObject): MediaItem {
     val ekey = (source.opt("ekey") as? String)?.takeIf { it.isNotBlank() }
     val extras = Bundle().apply {
         putBundle("headers", headers)
+        // Only forward bounded public, numeric metadata; never copy a raw library object to a session.
+        if(uri.host=="aura-fnmusic.invalid") song.data.optJSONObject("fnSource")?.let { spec ->
+            for(k in listOf("size","sampleRate","bitDepth","channel","bitrate")) {
+                val value=spec.optLong(k,-1); if(value>0) putLong("auraLib_"+k, value)
+            }
+        }
         ekey?.let { putString(QMC_EKEY_EXTRA, it) }
         (source.opt("cek") as? String)?.takeIf { it.isNotBlank() }?.let { putString(CENC_KEY_EXTRA, it) }
     }

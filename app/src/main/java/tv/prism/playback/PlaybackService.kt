@@ -557,7 +557,7 @@ class PlaybackService : MediaSessionService() {
                 if (customCommand.customAction==AuraCommands.snapshot.customAction || customCommand.customAction==AuraCommands.configure.customAction) {
                     if (controller.uid!=applicationInfo.uid) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
                     if (customCommand.customAction==AuraCommands.snapshot.customAction)
-                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, engine.snapshot(player).apply {
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, engine.snapshot(player,args.getBoolean("spectrumRequested",false)).apply {
                             putLong("abA",abA); putLong("abB",abB); putLong("positionMs",player.currentPosition)
                             putLong("durationMs",player.duration); putBoolean("seekable",player.isCurrentMediaItemSeekable)
                         }))

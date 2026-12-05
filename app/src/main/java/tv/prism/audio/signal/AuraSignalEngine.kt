@@ -136,7 +136,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         // Hash local identity: no MAC, serial number, host or personal device name leaves this process.
         return AuraSettings.hash(("${d.type}:" + addr.ifEmpty { d.productName?.toString().orEmpty() }).toByteArray()).take(28)
     }
-    fun snapshot(p:ExoPlayer):Bundle {
+    fun snapshot(p:ExoPlayer,wantSpectrum:Boolean):Bundle {
         val source=audioFormats(p.currentTracks).firstOrNull()
         val currentTrack=track.get()?.takeIf { runCatching { it.state==AudioTrack.STATE_INITIALIZED }.getOrDefault(false) }
         val cfg=if(currentTrack!=null) output else null
@@ -153,6 +153,8 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         }
         val raw=input?.takeIf { it.sampleMimeType==MimeTypes.AUDIO_RAW }
         val isFn=p.currentMediaItem?.localConfiguration?.uri?.host=="aura-fnmusic.invalid"
+        val lib = if(isFn) p.currentMediaItem?.mediaMetadata?.extras else null
+        fun libraryField(k: String, unit: String):String = lib?.getLong("auraLib_"+k,-1)?.takeIf { it>0 }?.let { "$it $unit" } ?: "未知"
         val mask=cfg?.channelConfig ?: 0
         val meters=dsp?.meters()
         val g=SignalFacts.gain(tags,config.replay)
@@ -161,7 +163,8 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         val txt=buildString {
             appendLine("音源  ·  "+if(isFn) "飞牛原始接口请求；服务端是否转码：未证实" else "当前音源；原始／转码：未知")
             appendLine("容器：${source?.containerMimeType ?: "未知"}   音频编码：${source?.sampleMimeType ?: "未知"}")
-            appendLine("源轨：${hz(source?.sampleRate)} / ${ch(source?.channelCount)} / ${bps(source?.averageBitrate)} / ${sourceBits(source)}；文件大小：未知")
+            appendLine("源轨：${hz(source?.sampleRate)} / ${ch(source?.channelCount)} / ${bps(source?.averageBitrate)} / ${sourceBits(source)}")
+            if(isFn) appendLine("曲库登记（非输出）：${libraryField("size","B")} / ${libraryField("bitDepth","bit")} / ${libraryField("sampleRate","Hz")} / ${libraryField("channel","声道")}")
             appendLine("对象标记：${SignalFacts.objectMetadata(source?.sampleMimeType,source?.codecs)}")
             appendLine("实际解码器：${name ?: "未知 / 可能未经过解码器"} · ${if(name!=null) codecType else "未知"}")
             appendLine("进入音频输出前的 PCM：${if(raw==null) "未知或未产生 PCM" else "${encoding(raw.pcmEncoding)} / ${hz(raw.sampleRate)} / ${ch(raw.channelCount)}"}")
@@ -177,7 +180,10 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         return Bundle().apply {
             putString("text",txt); putString("mode",config.mode.name); putString("presetApo",config.preset().toApo())
             putString("replayMode",config.replay); putString("routeLabel",routeName(routed)); putInt("dspRate",meters?.sampleRate ?: 0)
-            putDoubleArray("spectrumDb",dsp?.spectrumDb(32) ?: DoubleArray(0)); putString("effectsJson",config.effectsJson); putString("firSha256",config.fir); putDouble("firGainDb",config.firGain); putInt("firTrimFrames",config.firTrim)
+            putInt("dspChannels",meters?.channels ?: 0)
+            val live = p.isPlaying && cfg!=null && meters!=null && meters.sampleRate>0
+            if(live && meters!=null) { putDouble("dspPeak",meters.peak); putDouble("dspRms",meters.rms) }
+            putDoubleArray("spectrumDb",if (live && wantSpectrum) dsp?.spectrumDb(32) ?: DoubleArray(0) else DoubleArray(0)); putString("effectsJson",config.effectsJson); putString("firSha256",config.fir); putDouble("firGainDb",config.firGain); putInt("firTrimFrames",config.firTrim)
         }
     }
     companion object {

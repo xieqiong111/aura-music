@@ -40,3 +40,25 @@ import kotlin.math.*
         Text("${(hi/1000).roundToInt()} kHz",color=c.muted,fontSize=11.sp)
     }
 }
+
+/** FFT bin values come from the active player PCM tap, never from placeholder playback animation. */
+@Composable internal fun SpectrumReadout(s:android.os.Bundle) {
+    val c=LocalPrismColors.current
+    val fs=s.getInt("dspRate",0)
+    val a=s.getDoubleArray("spectrumDb")
+    val p=s.getDouble("dspPeak",Double.NaN)
+    val r=s.getDouble("dspRms",Double.NaN)
+    fun dbfs(v:Double):String= if(!v.isFinite() || v<0) "未知" else if(v==0.0) "−∞" else "%.1f".format(java.util.Locale.ROOT,20*log10(v))
+    if(a!=null && a.size==32 && a.all{it.isFinite()} && fs>0) {
+        val lo=max(20.0,fs/2048.0);val hi=min(20000.0,fs*.49)
+        Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Text("DSP 频谱 · 第一声道 · ${lo.roundToInt()} Hz–${(hi/1000).roundToInt()} kHz",color=c.muted,fontSize=13.sp)
+            Canvas(Modifier.fillMaxWidth().height(72.dp).semantics{contentDescription="实际 PCM 频谱，32 频带，纵轴 −96 至 0 dBFS"}) {
+                val w=size.width/a.size; val base=size.height
+                a.forEachIndexed{i,db->val h=((db.coerceIn(-96.0,0.0)+96.0)/96.0*base).toFloat()
+                    drawRect(c.accent,Offset(i*w,base-h),androidx.compose.ui.geometry.Size(w*.8f,h))}
+            }
+            Text("采样峰值 ${dbfs(p)} dBFS    RMS ${dbfs(r)} dBFS",color=c.muted,fontSize=12.sp)
+        }
+    } else if(p.isFinite()||r.isFinite()) Text("DSP 采样峰值 ${dbfs(p)} dBFS  ·  RMS ${dbfs(r)} dBFS",color=c.muted,fontSize=13.sp)
+}
