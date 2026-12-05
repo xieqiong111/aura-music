@@ -1,0 +1,9 @@
+PASS: Signal path and volume render from authenticated-session JSON
+PASS: Fn private metadata treated as literal text
+PASS: Queue command uses TV-issued opaque page handle, no stream URL
+PASS: From Pure, confirmation switches to PCM DSP before EQ
+PASS: 31 measured-band settings serialize a replacement filter bank
+PASS: Japanese search reaches Fn endpoint action
+PASS: Surround selection does not carry stale DSP parameters
+PASS: Guest mode hides private browser and clears displayed metadata
+PASS: No JavaScript runtime errors in smoke sequence
