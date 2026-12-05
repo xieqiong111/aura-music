@@ -33,11 +33,11 @@ internal fun MainActivity.AuraLibraryPage(entry: Modifier) {
     val repo = remember { FnMusic.get(applicationContext) }
     val scope = rememberCoroutineScope()
     val c = LocalPrismColors.current
-    var servers by remember { mutableStateOf(repo.servers()) }
-    var server by remember { mutableStateOf(repo.activeId) }
+    var servers by remember { mutableStateOf(emptyList<FnServer>()) }
+    var server by remember { mutableStateOf<String?>(null) }
     var manage by remember { mutableStateOf(server == null) }
     var cacheSize by remember(server) { mutableIntStateOf(0) }
-    LaunchedEffect(server) { val id=server; cacheSize=if(id==null) 0 else withContext(Dispatchers.IO) { repo.cacheLimitMiB(id) } }
+    LaunchedEffect(server) { val id=server; cacheSize=if(id==null) 0 else withContext(Dispatchers.IO) { runCatching {repo.cacheLimitMiB(id)}.getOrDefault(0) } }
     var audio by remember { mutableStateOf(false) }
     var history by remember(server) { mutableStateOf(listOf(FnLocation(FnKind.TRACKS,"全部歌曲"))) }
     var search by remember { mutableStateOf("") }
@@ -60,7 +60,10 @@ internal fun MainActivity.AuraLibraryPage(entry: Modifier) {
     var groups by remember(loc,server,seq) { mutableStateOf(emptyList<FnGroup>()) }
     var more by remember(loc,server,seq) { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
-    fun refreshServer() { servers = repo.servers(); server = repo.activeId; seq++ }
+    suspend fun refreshServer() { val pair=withContext(Dispatchers.IO){repo.servers() to repo.activeId}
+        servers=pair.first;server=pair.second;seq++ }
+    LaunchedEffect(repo) { try { refreshServer(); manage = server == null } catch(e:CancellationException){throw e}
+        catch(_:Exception){ problem="无法读取加密的服务器资料。请检查 Android 密钥库或重新添加连接。" } }
     fun op(block: suspend () -> Unit) { if (busy) return; busy = true; problem = ""
         scope.launch { try { block() } catch (e: CancellationException) { throw e }
             catch (_: Exception) { problem = "操作失败。请检查连接、账号权限或服务器版本。" } finally { busy = false } } }
