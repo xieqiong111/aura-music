@@ -541,6 +541,7 @@ internal fun PrismPlayer(
     onLyricFontLevel: (String) -> Unit = {},
     hideHeading: Boolean = true, onHideHeading: (Boolean) -> Unit = {},
     subLyrics: Boolean = true,
+    lyricTranslating: Boolean = false,
     onSubLyrics: (Boolean) -> Unit = {},
     lyricSource: String = "",
     lyricSourceLabel: String = "",
@@ -548,6 +549,7 @@ internal fun PrismPlayer(
     lyricLrclib: Boolean = false,
     lyricKugou: Boolean = false,
     lyricNetease: Boolean = false,
+    onToggleNeteaseLyrics: ((Boolean) -> Unit)? = null,
     lyricProbes: Map<String, LyricProbe> = emptyMap(),
     onProbeLyrics: () -> Unit = {},
     onLyricSource: (String?) -> Unit = {},
@@ -1050,16 +1052,24 @@ internal fun PrismPlayer(
         val stageTop = insetTop + topChromeReserve
         val stageBottom = h - insetBottom - bottomChromeReserve
         val stageH = (stageBottom - stageTop).coerceAtLeast(120.dp)
-        val identityGap = if (compactHeight) 8.dp else 14.dp
+        val hasExtraBadges = audioBadges.tags.isNotEmpty()
+        val identityGap = when {
+            compactHeight -> if (hasExtraBadges) 6.dp else 8.dp
+            hasExtraBadges -> 10.dp
+            else -> 14.dp
+        }
         val sleeveBig = if (compactHeight) {
             minOf(innerW * .29f, (stageH - 12.dp).coerceAtLeast(112.dp))
         } else {
             minOf(innerW * .29f, innerH * .50f)
         }
-        val sleeveSmall = if (compactHeight) {
-            minOf(innerW * .292f, (stageH - 74.dp - identityGap).coerceAtLeast(96.dp))
-        } else {
-            minOf(innerW * .292f, innerH * .49f)
+        val sleeveSmall = when {
+            compactHeight -> minOf(
+                innerW * .292f,
+                (stageH - (if (hasExtraBadges) 96.dp else 74.dp) - identityGap).coerceAtLeast(92.dp),
+            )
+            hasExtraBadges -> minOf(innerW * .292f, innerH * .45f)
+            else -> minOf(innerW * .292f, innerH * .49f)
         }
         // Reserve measured title height without changing the column width.
         val columnWidth = if (compactHeight) {
@@ -1067,7 +1077,11 @@ internal fun PrismPlayer(
         } else {
             minOf(innerW * .30f, innerH * .52f)
         }
-        val identityTop = if (compactHeight) stageTop else insetTop + innerH * .12f
+        val identityTop = when {
+            compactHeight -> stageTop
+            hasExtraBadges -> insetTop + innerH * .10f
+            else -> insetTop + innerH * .12f
+        }
         val artSize by animateDpAsState(
             if (centeredCover) sleeveBig else sleeveSmall,
             tween(if (motion) 460 else 0, easing = FastOutSlowInEasing), label = "sleeve",
@@ -1188,17 +1202,19 @@ internal fun PrismPlayer(
                         left = if (hasMv) mvFocus else FocusRequester.Cancel
                         right = immersiveFocus
                     },
-                active = subLyrics && hasSubLyrics,
+                active = subLyrics,
                 onFocused = {
                     topControl = "translate"
                     hint = when {
-                        hasSubLyrics && subLyrics -> "翻译歌词 · 已开启，按确定隐藏"
-                        hasSubLyrics -> "翻译歌词 · 已关闭，按确定显示"
+                        lyricTranslating -> "翻译歌词 · 正在匹配译文…"
+                        hasSubLyrics && subLyrics -> "翻译歌词 · 已显示，按确定隐藏"
+                        hasSubLyrics -> "翻译歌词 · 已隐藏，按确定显示"
+                        subLyrics && !lyricNetease -> "翻译歌词 · 已开启（当前曲目暂无译文，可在 ⋯ → 歌词 开启网易云补译）"
                         subLyrics -> "翻译歌词 · 已开启（当前曲目暂无译文）"
-                        else -> "翻译歌词 · 已关闭（开启后优先显示译文）"
+                        else -> "翻译歌词 · 已关闭，按确定开启"
                     }
                 },
-                text = "译",
+                text = if (lyricTranslating) "…" else "译",
             )
             Spacer(Modifier.width(if (narrowChrome) 6.dp else 10.dp))
             PlayerIcon("immersion", "沉浸", { visualMode = PlayerVisualMode.Immersion; interaction++ },
@@ -1509,6 +1525,7 @@ internal fun PrismPlayer(
                 song = song, lyrics = lyrics, lyricStatus = lyricStatus, showLyricPane = showLyricPane,
                 clock = transportClock, lyricClock = lyricPosition, duration = duration,
                 active = active, sizes = immersionSizes, subLyrics = subLyrics, playing = playing, phase = phase,
+                audioBadges = audioBadges,
                 level = l2Level, barVisible = l2Bar, motion = motion, focus = l2Focus,
                 canSeek = supportsSeek, onSeek = commitSeek,
                 onPlay = onPlay, onInteraction = { l2Bar = true; l2Level = 0; l2Tick++ }, seekHint = seekHint,
@@ -1553,10 +1570,12 @@ internal fun PrismPlayer(
                 playMode = playMode, radioActive = radioActive, radioLoading = radioLoading,
                 canArtist = artistName != null && onArtist != null, canAlbum = albumName != null && onAlbum != null,
                 hideHeading = hideHeading, onHideHeading = onHideHeading,
-                fontLevel = lyricFontLevel, subLyrics = subLyrics, hasSubLyrics = hasSubLyrics, offsetMs = lyricOffsetMs,
+                fontLevel = lyricFontLevel, subLyrics = subLyrics, hasSubLyrics = hasSubLyrics,
+                lyricTranslating = lyricTranslating, offsetMs = lyricOffsetMs,
                 lyricSource = lyricSource, lyricSourceLabel = lyricSourceLabel,
                 lyricActiveSource = lyricActiveSource,
                 lrclibEnabled = lyricLrclib, kugouEnabled = lyricKugou, neteaseEnabled = lyricNetease,
+                onToggleNetease = onToggleNeteaseLyrics,
                 lyricStatus = lyricStatus, probes = lyricProbes, onProbe = onProbeLyrics,
                 onLyricSource = onLyricSource,
                 canCalibrate = lyrics.isNotEmpty(),
@@ -2071,6 +2090,7 @@ private fun Immersion(
     song: Song?, lyrics: List<LyricLine>, lyricStatus: LyricStatus, showLyricPane: Boolean,
     clock: State<Long>, lyricClock: State<Long>, duration: Long,
     active: Int, sizes: LyricSizes, subLyrics: Boolean, playing: Boolean, phase: PlaybackPhase,
+    audioBadges: PlayerAudioBadges = PlayerAudioBadges(""),
     level: Int, barVisible: Boolean, motion: Boolean, focus: FocusRequester, onPlay: () -> Unit,
     onInteraction: () -> Unit, seekHint: String, message: String,
     canSeek: Boolean = false, onSeek: (Long) -> Unit = {},
@@ -2274,6 +2294,25 @@ private fun Immersion(
                 Box(Modifier.size(3.dp).clip(CircleShape).background(c.foreground.copy(alpha = .28f)))
                 Spacer(Modifier.width(12.dp))
                 Text(meta, color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val spatialChip = audioBadges.tags.firstOrNull { it.tone == AudioBadgeTone.SPATIAL }
+            val immersionBadge = listOfNotNull(
+                audioBadges.primary.takeIf { it.isNotBlank() },
+                spatialChip?.label,
+            ).joinToString(" · ")
+            if (immersionBadge.isNotBlank()) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    immersionBadge,
+                    color = c.accent.copy(alpha = .78f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clip(RoundedCornerShape(50))
+                        .background(c.accent.copy(alpha = .08f))
+                        .border(1.dp, c.accent.copy(alpha = .22f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
             }
         }
 
@@ -2915,9 +2954,11 @@ private fun PlayerMenu(
     playMode: PlaybackMode, radioActive: Boolean, radioLoading: Boolean,
     canArtist: Boolean, canAlbum: Boolean,
     hideHeading: Boolean, onHideHeading: (Boolean) -> Unit,
-    fontLevel: String, subLyrics: Boolean, hasSubLyrics: Boolean = false, offsetMs: Long, canCalibrate: Boolean,
+    fontLevel: String, subLyrics: Boolean, hasSubLyrics: Boolean = false,
+    lyricTranslating: Boolean = false, offsetMs: Long, canCalibrate: Boolean,
     lyricSource: String, lyricSourceLabel: String, lyricActiveSource: String,
     lrclibEnabled: Boolean, kugouEnabled: Boolean, neteaseEnabled: Boolean,
+    onToggleNetease: ((Boolean) -> Unit)? = null,
     lyricStatus: LyricStatus, probes: Map<String, LyricProbe>, onProbe: () -> Unit,
     onLyricSource: (String?) -> Unit,
     onClose: ((() -> Unit)?) -> Unit, onQuality: (String) -> Unit,
@@ -3019,7 +3060,16 @@ private fun PlayerMenu(
         add(MenuEntry("font", "字号", fontLevel, false, RowKind.Step, icon = "fontSize"))
         add(MenuEntry("heading", "隐藏片头信息", "", false, RowKind.Toggle, on = hideHeading, icon = "eyeOff"))
         add(MenuEntry("sub", "翻译与注音", "", false, RowKind.Toggle, on = subLyrics,
-            note = if (hasSubLyrics) "当前曲目含翻译/注音" else "当前词源未提供翻译", icon = "layers"))
+            note = when {
+                lyricTranslating -> "正在匹配译文…"
+                hasSubLyrics -> "当前曲目含翻译/注音"
+                !neteaseEnabled -> "暂无译文 · 可开启下方网易云补译"
+                else -> "当前词源未提供翻译"
+            }, icon = "layers"))
+        if (onToggleNetease != null) {
+            add(MenuEntry("neteaseFallback", "网易云补译", "", false, RowKind.Toggle, on = neteaseEnabled,
+                note = "无译文时自动补全中文翻译", icon = "lyric"))
+        }
         val currentSource = lyricSourceLabel.ifBlank {
             if (lyricSource.isBlank()) "自动" else LyricSources.label(lyricSource)
         }
@@ -3127,6 +3177,7 @@ private fun PlayerMenu(
             }
             "heading" -> onHideHeading(!hideHeading)
             "sub" -> onSubLyrics(!subLyrics)
+            "neteaseFallback" -> onToggleNetease?.invoke(!neteaseEnabled)
             "source" -> { sourceRow = at; onProbe(); level = 3; row = 0 }
             /* 选源是最后一步：切换后收起菜单，回歌词页看效果。 */
             "restore" -> { onLyricSource(null); dismiss() }
@@ -3149,6 +3200,7 @@ private fun PlayerMenu(
             "font" -> stepFont(dir)
             "heading" -> onHideHeading(dir > 0)
             "sub" -> onSubLyrics(dir > 0)
+            "neteaseFallback" -> onToggleNetease?.invoke(dir > 0)
             "calibrate" -> onCalibration((offsetMs + dir * 100L).coerceIn(-LyricCalibration.LIMIT_MS, LyricCalibration.LIMIT_MS))
             /* 画了 › 的行，右键就该和确定键做同一件事：那个箭头的含义
                就是「往右能进去」。只有确定能进的行，不该有箭头。 */

@@ -67,4 +67,47 @@ class LyricTranslationTest {
         assertSame(primaryWithTrans, untouched)
         assertTrue(untouched.lines().single().translation == "原生译文")
     }
+
+    @Test
+    fun `mergeSupplementalTranslation handles 350ms to 550ms cross-source drift while rejecting large mismatch`() {
+        val timed = listOf(
+            LyricLine(
+                timeMs = 10_000L,
+                text = "First line",
+                words = listOf(LyricWord(10_000L, "First ", 10_500L), LyricWord(10_500L, "line", 11_000L))
+            ),
+            LyricLine(
+                timeMs = 20_000L,
+                text = "Second line",
+                words = listOf(LyricWord(20_000L, "Second ", 20_500L), LyricWord(20_500L, "line", 21_000L))
+            )
+        )
+        val primary = LyricPayload(
+            text = "[00:10.00]First line\n[00:20.00]Second line",
+            source = "LRCLIB",
+            sourceId = LyricSources.LRCLIB,
+            timedLines = timed
+        )
+        val drifted = LyricPayload(
+            text = "[00:10.35]First line\n[00:20.55]Second line",
+            translation = "[00:10.35]第一行\n[00:20.55]第二行",
+            source = "网易云音乐",
+            sourceId = LyricSources.NETEASE
+        )
+        val merged = LyricSources.mergeSupplementalTranslation(primary, drifted)
+        val lines = merged.lines()
+        assertEquals(2, lines.size)
+        assertEquals("第一行", lines[0].translation)
+        assertEquals("第二行", lines[1].translation)
+        assertEquals(2, lines[0].words?.size)
+
+        val mismatched = LyricPayload(
+            text = "[00:15.00]Other song",
+            translation = "[00:15.00]完全不匹配的译文",
+            source = "网易云音乐",
+            sourceId = LyricSources.NETEASE
+        )
+        val rejected = LyricSources.mergeSupplementalTranslation(primary, mismatched)
+        assertSame(primary, rejected)
+    }
 }

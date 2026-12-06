@@ -3402,6 +3402,11 @@ internal fun MainActivity.PrismApp() {
                                 streamSong?.let { alternateSongSources(it, activePlugins) }.orEmpty()
                             }
                             val externalLyricSources = enabledExternalLyricSources()
+                            LaunchedEffect(playerVisible, playbackPhase, streamSong?.key) {
+                                if (playerVisible && playbackPhase == PlaybackPhase.Ready) {
+                                    refreshAuraBadgeSnapshot(retryUntilOutput = false)
+                                }
+                            }
                             PrismPlayer(song, visibleLyrics, lyricStatus, { positionMs }, durationMs, playing, playMode,
                                 song != null && libraryState.favorites.any { it.key == song.key }, tierFor(song), playingQuality,
                                 playbackIndices().indexOf(queueIndex).coerceAtLeast(0), queue.size, playbackPhase, playbackDetail,
@@ -3426,8 +3431,10 @@ internal fun MainActivity.PrismApp() {
                                 },
                                 hideHeading = hideHeading, onHideHeading = { updatePreference("hideHeading", it.toString()) },
                                 subLyrics = subLyrics,
+                                lyricTranslating = lyricTranslating,
                                 onSubLyrics = { show ->
                                     updatePreference("subLyrics", show.toString())
+                                    if (show) requestTranslationForCurrentTrack()
                                 },
                                 lyricSource = lyricSourceOverride.orEmpty(),
                                 lyricSourceLabel = lyricSourceLabel,
@@ -3435,6 +3442,9 @@ internal fun MainActivity.PrismApp() {
                                 lyricLrclib = LyricSources.LRCLIB in externalLyricSources,
                                 lyricKugou = LyricSources.KUGOU in externalLyricSources,
                                 lyricNetease = LyricSources.NETEASE in externalLyricSources,
+                                onToggleNeteaseLyrics = { enabled ->
+                                    updatePreference("lyricNetease", enabled.toString())
+                                },
                                 lyricProbes = lyricProbes,
                                 onProbeLyrics = { probeLyricSources() },
                                 onLyricSource = { selectLyricSource(it) },

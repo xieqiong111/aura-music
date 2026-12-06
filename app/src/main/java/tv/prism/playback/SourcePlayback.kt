@@ -16,6 +16,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import kotlin.math.roundToInt
+import tv.prism.audio.signal.AudioRouteCapabilities
 import tv.prism.library.Song
 import tv.prism.sources.Plugin
 
@@ -41,14 +43,15 @@ internal fun audioQualityLabel(tier: String): String = when (val key = tier.trim
     else -> audioBitrateKbps(key)?.let { "$it kbps" } ?: tier
 }
 
-/** Parsed input-track parameters. These do not describe the TV's resampled/output format. */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun audioStreamLabel(format: Format): String {
-    val mime = format.sampleMimeType.orEmpty().lowercase(Locale.ROOT)
-    val codecs = format.codecs.orEmpty().lowercase(Locale.ROOT)
-    val codec = when {
+private fun codecLabelForMime(sampleMimeType: String, codecsValue: String): String? {
+    val mime = sampleMimeType.trim().lowercase(Locale.ROOT)
+    val codecs = codecsValue.trim().lowercase(Locale.ROOT)
+    return when {
         mime == "audio/flac" -> "FLAC"
         mime == "audio/alac" -> "ALAC"
+        mime == "audio/x-wav" || mime == "audio/wav" -> "WAV"
+        mime == "audio/ape" || mime == "audio/x-ape" -> "APE"
+        mime == "audio/dsf" || mime == "audio/dff" || mime == "audio/dsd" -> "DSD"
         mime == "audio/mpeg" -> "MP3"
         mime == "audio/mp4a-latm" -> "AAC"
         mime == "audio/opus" -> "Opus"
@@ -61,30 +64,55 @@ internal fun audioStreamLabel(format: Format): String {
         mime == "audio/true-hd" || mime == "audio/truehd" -> "TrueHD"
         mime == "audio/vnd.dts.uhd;profile=p2" -> "DTS-UHD P2"
         mime == "audio/vnd.dts.uhd" -> "DTS-UHD"
+        mime == "audio/vnd.dts.hd;profile=ma" -> "DTS-HD MA"
         mime == "audio/vnd.dts.hd;profile=lbr" -> "DTS-HD LBR"
         mime == "audio/vnd.dts.hd" || mime.startsWith("audio/vnd.dts.hd") -> "DTS-HD"
         mime == "audio/vnd.dts" -> "DTS"
         else -> mime.removePrefix("audio/").uppercase(Locale.ROOT).takeIf { it.isNotBlank() }
     }
-    val depth = when (format.pcmEncoding) {
-        C.ENCODING_PCM_8BIT -> "8-bit"
-        C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> "16-bit"
-        C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> "24-bit"
-        C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "32-bit"
-        C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_FLOAT_BIG_ENDIAN -> "32-bit float"
-        else -> null
-    }
-    val rate = format.sampleRate.takeIf { it > 0 }?.let { BigDecimal.valueOf(it.toLong(), 3).stripTrailingZeros().toPlainString() + " kHz" }
-    val channels = when (format.channelCount) {
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun pcmDepthLabel(encoding: Int): String? = when (encoding) {
+    C.ENCODING_PCM_8BIT -> "8-bit"
+    C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> "16-bit"
+    C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> "24-bit"
+    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "32-bit"
+    C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_FLOAT_BIG_ENDIAN -> "32-bit float"
+    else -> null
+}
+
+private fun formatStreamLabelParts(
+    sampleMimeType: String,
+    codecsValue: String,
+    pcmEncoding: Int,
+    sampleRateHz: Int,
+    channelCount: Int,
+    bitrateBps: Int,
+): String {
+    val codec = codecLabelForMime(sampleMimeType, codecsValue)
+    val depth = pcmDepthLabel(pcmEncoding)
+    val rate = sampleRateHz.takeIf { it > 0 }?.let { BigDecimal.valueOf(it.toLong(), 3).stripTrailingZeros().toPlainString() + " kHz" }
+    val channels = when (channelCount) {
         1 -> "单声道"
         2 -> "双声道"
-        in 3..Int.MAX_VALUE -> "${format.channelCount} 声道"
+        in 3..Int.MAX_VALUE -> "$channelCount 声道"
         else -> null
     }
-    val rawBitrate = format.bitrate.takeIf { it >= 500 } ?: format.averageBitrate.takeIf { it >= 500 }
-    val bitrate = rawBitrate?.let { "${(it.toLong() + 500L) / 1000L} kbps" }
+    val bitrate = bitrateBps.takeIf { it >= 500 }?.let { "${(it.toLong() + 500L) / 1000L} kbps" }
     return listOfNotNull(codec, depth, rate, channels, bitrate).joinToString(" · ")
 }
+
+/** Parsed input-track parameters. These do not describe the TV's resampled/output format. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun audioStreamLabel(format: Format): String = formatStreamLabelParts(
+    sampleMimeType = format.sampleMimeType.orEmpty(),
+    codecsValue = format.codecs.orEmpty(),
+    pcmEncoding = format.pcmEncoding,
+    sampleRateHz = format.sampleRate,
+    channelCount = format.channelCount,
+    bitrateBps = format.bitrate.takeIf { it >= 500 } ?: format.averageBitrate.coerceAtLeast(0),
+)
 
 /** Compact audiophile badge derived from [audioStreamLabel] for the player pill (e.g. "FLAC 24/96", "MP3 320 kbps"). */
 internal fun audioStreamBadge(streamLabel: String): String {
@@ -117,6 +145,22 @@ internal data class AudioStreamFacts(
     val pcmEncoding: Int = 0,
 )
 
+internal data class AuraBadgeRuntime(
+    val mode: String = "",
+    val dspFloatActive: Boolean = false,
+    val routeLabel: String = "",
+    val sourceMime: String = "",
+    val sourceCodecs: String = "",
+    val sourceSampleRateHz: Int = 0,
+    val sourceChannelCount: Int = 0,
+    val sourceBitrateBps: Int = 0,
+    val sourcePcmEncoding: Int = 0,
+    val decodedPcmEncoding: Int = 0,
+    val outputEncoding: Int = 0,
+    val outputPassthrough: Boolean = false,
+    val outputOffload: Boolean = false,
+)
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun extractAudioStreamFacts(format: Format): AudioStreamFacts = AudioStreamFacts(
     streamLabel = audioStreamLabel(format),
@@ -138,6 +182,19 @@ private fun isHiResPcmEncoding(encoding: Int): Boolean = encoding in setOf(
     C.ENCODING_PCM_FLOAT_BIG_ENDIAN,
 )
 
+internal fun formatMergedStreamLabel(facts: AudioStreamFacts, runtime: AuraBadgeRuntime): String {
+    val mime = facts.sampleMime.ifBlank { runtime.sourceMime }
+    val codecs = facts.codecs.ifBlank { runtime.sourceCodecs }
+    val rate = facts.sampleRateHz.takeIf { it > 0 } ?: runtime.sourceSampleRateHz
+    val channels = facts.channelCount.takeIf { it > 0 } ?: runtime.sourceChannelCount
+    val bitrate = facts.bitrateBps.takeIf { it >= 500 } ?: runtime.sourceBitrateBps
+    val pcm = facts.pcmEncoding.takeIf { it > 0 }
+        ?: runtime.sourcePcmEncoding.takeIf { it > 0 }
+        ?: runtime.decodedPcmEncoding.takeIf { it > 0 }
+        ?: 0
+    return formatStreamLabelParts(mime, codecs, pcm, rate, channels, bitrate).ifBlank { facts.streamLabel }
+}
+
 /** Builds honest playback badges strictly from parsed Media3 [Format], optional FnMusic catalog metadata, and Aura output state. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun buildPlayerAudioBadges(
@@ -147,14 +204,44 @@ internal fun buildPlayerAudioBadges(
     dspFloatActive: Boolean = false,
     routeLabel: String = "",
     qualityFallback: String = "",
+    runtime: AuraBadgeRuntime = AuraBadgeRuntime(),
+    durationSeconds: Double = 0.0,
 ): PlayerAudioBadges {
-    val primary = audioStreamBadge(facts.streamLabel).ifBlank { audioQualityLabel(qualityFallback) }
-    val mime = facts.sampleMime.trim().lowercase(Locale.ROOT)
-    val codecs = facts.codecs.trim().lowercase(Locale.ROOT)
+    val rawMime = facts.sampleMime.ifBlank { runtime.sourceMime }.trim()
+    val rawCodecs = facts.codecs.ifBlank { runtime.sourceCodecs }.trim()
+    val mime = rawMime.lowercase(Locale.ROOT)
+    val codecs = rawCodecs.lowercase(Locale.ROOT)
+    val effectiveRate = facts.sampleRateHz.takeIf { it > 0 } ?: runtime.sourceSampleRateHz
+    val effectiveChannels = facts.channelCount.takeIf { it > 0 } ?: runtime.sourceChannelCount
+    val effectiveBitrateBps = facts.bitrateBps.takeIf { it >= 500 } ?: runtime.sourceBitrateBps
+    val effectivePcm = facts.pcmEncoding.takeIf { it > 0 }
+        ?: runtime.sourcePcmEncoding.takeIf { it > 0 }
+        ?: runtime.decodedPcmEncoding.takeIf { it > 0 }
+        ?: 0
+    val effectiveMode = auraMode.ifBlank { runtime.mode }
+    val effectiveDspFloat = dspFloatActive || runtime.dspFloatActive
+    val effectiveRoute = routeLabel.ifBlank { runtime.routeLabel }
+
+    val mergedLabel = formatStreamLabelParts(rawMime, rawCodecs, effectivePcm, effectiveRate, effectiveChannels, effectiveBitrateBps)
+    val basePrimary = audioStreamBadge(facts.streamLabel)
+    val mergedPrimary = audioStreamBadge(mergedLabel)
+    val effectiveCodec = codecLabelForMime(rawMime, rawCodecs)
+    val depthOnly = pcmDepthLabel(effectivePcm)?.substringBefore("-bit")
+    val khzOnly = effectiveRate.takeIf { it > 0 }?.let { BigDecimal.valueOf(it.toLong(), 3).stripTrailingZeros().toPlainString() }
+    val losslessCodecs = setOf("FLAC", "ALAC", "PCM", "WAV", "APE")
+
+    val primary = when {
+        basePrimary.isNotBlank() && effectiveCodec in losslessCodecs && depthOnly != null && khzOnly != null && !basePrimary.contains("/") ->
+            "$effectiveCodec $depthOnly/$khzOnly"
+        basePrimary.isNotBlank() -> basePrimary
+        mergedPrimary.isNotBlank() -> mergedPrimary
+        else -> audioQualityLabel(qualityFallback)
+    }
+
     val chips = mutableListOf<AudioBadgeChip>()
 
     fun addChip(label: String, tone: AudioBadgeTone) {
-        if (label.isNotBlank() && chips.none { it.label == label } && chips.size < 4) {
+        if (label.isNotBlank() && chips.none { it.label == label } && chips.size < 5) {
             chips += AudioBadgeChip(label, tone)
         }
     }
@@ -167,6 +254,10 @@ internal fun buildPlayerAudioBadges(
             addChip("Dolby TrueHD", AudioBadgeTone.SPATIAL)
         mime == "audio/vnd.dts.uhd;profile=p2" ->
             addChip("DTS:X 音轨", AudioBadgeTone.SPATIAL)
+        mime == "audio/vnd.dts.uhd" ->
+            addChip("DTS:X", AudioBadgeTone.SPATIAL)
+        mime == "audio/vnd.dts.hd;profile=ma" || runtime.outputEncoding == AudioRouteCapabilities.ENC_DTS_HD_MA ->
+            addChip("DTS-HD MA", AudioBadgeTone.SPATIAL)
         mime == "audio/vnd.dts.hd" || mime.startsWith("audio/vnd.dts.hd") ->
             addChip("DTS-HD", AudioBadgeTone.SPATIAL)
         mime == "audio/vnd.dts" ->
@@ -177,39 +268,52 @@ internal fun buildPlayerAudioBadges(
             addChip("Dolby DD+", AudioBadgeTone.SPATIAL)
         mime == "audio/ac3" ->
             addChip("Dolby AC-3", AudioBadgeTone.SPATIAL)
+        runtime.outputEncoding == AudioRouteCapabilities.ENC_DOLBY_MAT ->
+            addChip("Dolby MAT", AudioBadgeTone.SPATIAL)
     }
 
-    // 2. Real parsed Hi-Res indicator (> 48 kHz or >= 24-bit/Float PCM).
-    if (facts.sampleRateHz > 48_000 || isHiResPcmEncoding(facts.pcmEncoding)) {
+    // 2. Real parsed Hi-Res indicator (> 48 kHz, >= 24-bit/Float PCM, or DSD).
+    val isDsd = mime in setOf("audio/dsf", "audio/dff", "audio/dsd")
+    if (effectiveRate > 48_000 || isHiResPcmEncoding(effectivePcm) || isDsd) {
         addChip("Hi-Res", AudioBadgeTone.HIRES)
     }
 
-    // 3. Bitrate badge (real Media3 stream bitrate first; else FnMusic catalog bitrate explicitly marked).
+    // 3. Bitrate badge (real Media3 stream bitrate first; else FnMusic catalog bitrate; else verified size/duration estimate).
     if (!primary.contains("kbps")) {
-        if (facts.bitrateBps >= 500) {
-            val kbps = (facts.bitrateBps.toLong() + 500L) / 1000L
+        if (effectiveBitrateBps >= 500) {
+            val kbps = (effectiveBitrateBps.toLong() + 500L) / 1000L
             addChip("$kbps kbps", AudioBadgeTone.NEUTRAL)
         } else if (catalogSpec != null) {
             val rawCatalogBitrate = catalogSpec.optLong("bitrate", 0L)
             if (rawCatalogBitrate > 0L) {
                 val kbps = if (rawCatalogBitrate < 10_000L) rawCatalogBitrate else (rawCatalogBitrate + 500L) / 1000L
                 if (kbps > 0L) addChip("登记 $kbps kbps", AudioBadgeTone.NEUTRAL)
+            } else {
+                val sizeBytes = catalogSpec.optLong("size", 0L)
+                if (sizeBytes > 0L && durationSeconds > 1.0) {
+                    val estKbps = ((sizeBytes * 8.0) / durationSeconds / 1000.0).roundToInt()
+                    if (estKbps in 16..50_000) {
+                        addChip("约 $estKbps kbps", AudioBadgeTone.NEUTRAL)
+                    }
+                }
             }
         }
     }
 
     // 4. Multichannel track badge.
     when {
-        facts.channelCount == 6 -> addChip("5.1", AudioBadgeTone.NEUTRAL)
-        facts.channelCount == 8 -> addChip("7.1", AudioBadgeTone.NEUTRAL)
-        facts.channelCount > 2 -> addChip("${facts.channelCount}ch", AudioBadgeTone.NEUTRAL)
+        effectiveChannels == 6 -> addChip("5.1", AudioBadgeTone.NEUTRAL)
+        effectiveChannels == 8 -> addChip("7.1", AudioBadgeTone.NEUTRAL)
+        effectiveChannels > 2 -> addChip("${effectiveChannels}声道", AudioBadgeTone.NEUTRAL)
     }
 
     // 5. Verified app output / eARC route badges.
-    if (auraMode == "DSP" && dspFloatActive) {
-        addChip("Float32 DSP", AudioBadgeTone.NEUTRAL)
+    when {
+        runtime.outputPassthrough -> addChip("源码直通", AudioBadgeTone.NEUTRAL)
+        effectiveMode == "DSP" && effectiveDspFloat -> addChip("Float32 DSP", AudioBadgeTone.NEUTRAL)
+        runtime.outputOffload -> addChip("Offload", AudioBadgeTone.NEUTRAL)
     }
-    if (routeLabel == "HDMI eARC") {
+    if (effectiveRoute == "HDMI eARC") {
         addChip("eARC", AudioBadgeTone.NEUTRAL)
     }
 

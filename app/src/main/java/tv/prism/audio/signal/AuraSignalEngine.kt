@@ -271,6 +271,21 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
             putString("dspInputEncoding", if (meters != null && meters.sampleRate > 0) encoding(meters.pcmEncoding) else "")
             putString("dspOutputEncoding", if (meters != null && meters.sampleRate > 0) encoding(meters.outputPcmEncoding) else "")
             putBoolean("dspFloatActive", dspFloatActive)
+            putString("sourceSampleMime", source?.sampleMimeType.orEmpty())
+            putString("sourceCodecs", source?.codecs.orEmpty())
+            putInt("sourceSampleRate", source?.sampleRate?.coerceAtLeast(0) ?: 0)
+            putInt("sourceChannelCount", source?.channelCount?.coerceAtLeast(0) ?: 0)
+            putInt("sourceBitrate", source?.bitrate?.takeIf { it >= 500 } ?: source?.averageBitrate?.takeIf { it >= 500 } ?: 0)
+            putInt("sourcePcmEncoding", source?.pcmEncoding ?: C.ENCODING_INVALID)
+            putInt(
+                "decodedPcmEncoding",
+                raw?.pcmEncoding?.takeIf { it != C.ENCODING_INVALID && it != 0 }
+                    ?: meters?.pcmEncoding?.takeIf { it != C.ENCODING_INVALID && it != 0 }
+                    ?: C.ENCODING_INVALID,
+            )
+            putInt("outputEncoding", outEncoding)
+            putBoolean("outputPassthrough", cfg != null && !Util.isEncodingLinearPcm(outEncoding))
+            putBoolean("outputOffload", cfg?.offload == true)
             if(liveMeters != null) { putDouble("dspPeak",liveMeters.peak); putDouble("dspRms",liveMeters.rms) }
             putDoubleArray("spectrumDb",if (liveMeters != null && wantSpectrum) dsp?.spectrumDb(32) ?: DoubleArray(0) else DoubleArray(0)); putBoolean("eqBypass",config.eqBypass); putString("effectsJson",config.effectsJson); putString("firSha256",config.fir); putDouble("firGainDb",config.firGain); putInt("firTrimFrames",config.firTrim)
         }

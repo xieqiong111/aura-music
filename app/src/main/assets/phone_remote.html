@@ -461,42 +461,6 @@
     transform:translateX(-50%) translateY(12px);background:var(--fg);color:var(--bg);padding:10px 16px;
     border-radius:11px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:88vw;z-index:50}
   #toast.on{opacity:.95;transform:translateX(-50%) translateY(0)}
-
-  /* Aura Music 面板沿用 PrismAura 主题变量与卡片质感 */
-  #aura-card{gap:12px}
-  #aura-card > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--fg);padding:2px 0}
-  #aura-card > summary::-webkit-details-marker{display:none}
-  #aura-card > summary::before{content:"›";font-size:15px;color:var(--accent);transition:transform .16s ease}
-  #aura-card[open] > summary::before{transform:rotate(90deg)}
-  .aura-group{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg);display:flex;flex-direction:column;gap:10px}
-  .aura-subhead{margin:0;font-size:12px;font-weight:600;color:var(--accent);letter-spacing:.02em}
-  .aura-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-  .aura-field{display:flex;align-items:center;gap:8px;flex:1 1 160px;min-width:0;font-size:12px;color:var(--muted)}
-  .aura-col{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}
-  .aura-select,.aura-input,.aura-textarea,.aura-num{min-height:38px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:13px;padding:0 10px;outline:none}
-  .aura-select{flex:1 1 120px;min-width:0}
-  .aura-input{flex:1 1 150px;min-width:0}
-  .aura-num{width:84px}
-  .aura-textarea{width:100%;min-height:96px;padding:9px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;resize:vertical}
-  .aura-select:focus,.aura-input:focus,.aura-textarea:focus,.aura-num:focus{border-color:var(--accent)}
-  .aura-file{display:block;width:100%;font-size:12px;color:var(--muted)}
-  .aura-file::file-selector-button{min-height:34px;margin-right:10px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:12px;cursor:pointer}
-  .aura-btn{min-height:38px;padding:0 13px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-size:12px;font-weight:500;white-space:nowrap;transition:transform .1s,border-color .15s}
-  .aura-btn:active{transform:scale(.97)}
-  .aura-btn:disabled{opacity:.42;pointer-events:none}
-  .aura-btn.accent{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
-  .aura-btn.soft{border-color:var(--accent-border);background:var(--accent-soft);color:var(--accent)}
-  .aura-pre{margin:0;padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}
-  .aura-results{display:flex;flex-direction:column}
-  .aura-item{display:flex;flex-direction:column;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
-  .aura-item:first-child{border-top:0}
-  .aura-item-title{margin:0;font-size:13px;font-weight:500;color:var(--fg);line-height:1.4;overflow-wrap:anywhere}
-  .aura-item-acts{display:flex;flex-wrap:wrap;gap:6px}
-  .aura-sm-btn{min-height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-size:11px;white-space:nowrap}
-  .aura-sm-btn.on{border-color:var(--accent-border);background:var(--accent-soft);color:var(--accent)}
-  .aura-geq-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .aura-geq-cell{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:11px;color:var(--muted)}
-  .aura-geq-cell input{width:64px;min-height:30px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:12px;padding:0 6px;text-align:right}
 </style>
 </head>
 <body data-theme="gold">
@@ -742,78 +706,6 @@
 
     <!-- 设置 -->
     <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-      <details class="card" id="aura-card">
-        <summary>Aura Music · 飞牛曲库与专业音频</summary>
-        <p class="meta">限电视主动开启的可信局域网管理会话。手机不接触 NAS 密码、令牌或播放链接。</p>
-
-        <div class="aura-group">
-          <p class="aura-subhead">飞牛私有曲库</p>
-          <div class="aura-row">
-            <label class="aura-field">分类 <select id="aura-kind" class="aura-select" aria-label="飞牛曲库分类"></select></label>
-            <button type="button" id="aura-browse" class="aura-btn accent">浏览</button>
-            <button type="button" id="aura-browse-refresh" class="aura-btn">刷新目录</button>
-          </div>
-          <form id="aura-search" class="aura-row">
-            <input id="aura-term" class="aura-input" type="search" placeholder="搜索飞牛音乐" maxlength="128" required>
-            <button type="submit" class="aura-btn soft">搜索</button>
-          </form>
-          <div class="aura-row">
-            <button type="button" id="aura-prev" class="aura-btn">上一页</button>
-            <button type="button" id="aura-next" class="aura-btn">下一页</button>
-            <button type="button" id="aura-play" class="aura-btn soft">播放本页</button>
-            <button type="button" id="aura-create" class="aura-btn">创建歌单</button>
-          </div>
-          <p id="aura-page" class="meta"></p>
-          <div id="aura-results" class="aura-results"></div>
-        </div>
-
-        <div class="aura-group">
-          <p class="aura-subhead">Audio Signal Path</p>
-          <div class="aura-row">
-            <button type="button" id="aura-refresh" class="aura-btn soft">刷新诊断</button>
-            <button type="button" id="aura-volume-down" class="aura-btn">音量 −5%</button>
-            <button type="button" id="aura-volume-up" class="aura-btn">音量 +5%</button>
-          </div>
-          <pre id="aura-diag" class="aura-pre" aria-live="polite"></pre>
-        </div>
-
-        <div class="aura-group">
-          <p class="aura-subhead">播放模式与响度</p>
-          <div class="aura-row">
-            <label class="aura-field">模式 <select id="aura-mode" class="aura-select"><option value="PURE">Pure Direct</option><option value="DSP">Hi-Fi DSP</option><option value="SURROUND">Surround</option></select></label>
-            <button type="button" id="aura-mode-save" class="aura-btn accent">切换模式</button>
-          </div>
-          <p class="meta">EQ / FIR 和源码直通不能同时生效。应用处理前将明确切换为 PCM DSP 模式。建议先调低音量。</p>
-          <div class="aura-row">
-            <label class="aura-field">响度 <select id="aura-replay" class="aura-select"><option value="OFF">关闭</option><option value="TRACK">单曲</option><option value="ALBUM">专辑</option></select></label>
-            <button type="button" id="aura-rg-save" class="aura-btn">应用响度</button>
-          </div>
-        </div>
-
-        <div class="aura-group">
-          <p class="aura-subhead">参量 / 图示均衡与 FIR 卷积</p>
-          <label class="aura-col">PEQ / AutoEQ / APO / Aura JSON
-            <textarea id="aura-eq" class="aura-textarea" rows="5" maxlength="20000" placeholder="Preamp: -4 dB"></textarea>
-          </label>
-          <label class="aura-col">导入 EQ 文本 <input type="file" id="aura-eq-file" class="aura-file" accept=".txt,.json,.peq"></label>
-          <div class="aura-row">
-            <button type="button" id="aura-eq-save" class="aura-btn accent">应用 EQ</button>
-          </div>
-          <div class="aura-row">
-            <label class="aura-field">图示均衡 <select id="aura-geq-size" class="aura-select"><option>10</option><option>15</option><option>31</option></select> 段</label>
-            <button type="button" id="aura-geq-save" class="aura-btn">应用 GEQ</button>
-          </div>
-          <div id="aura-geq" class="aura-geq-grid"></div>
-          <label class="aura-col">FIR 脉冲 WAV（≤512 KiB）<input type="file" id="aura-wav" class="aura-file" accept=".wav,audio/wav"></label>
-          <div class="aura-row">
-            <label class="aura-field">增益 dB <input id="aura-ir-gain" class="aura-num" type="number" min="-30" max="12" step="0.1" value="0"></label>
-            <button type="button" id="aura-ir-send" class="aura-btn soft">上传并应用 FIR</button>
-            <button type="button" id="aura-ir-off" class="aura-btn">关闭 FIR</button>
-          </div>
-        </div>
-        <p id="aura-status" role="status" aria-live="polite" class="meta"></p>
-      </details>
-
       <section class="card">
         <p class="eyebrow">
           <svg viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="12" rx="2"/><path d="M9 21h6"/></svg>
@@ -1228,8 +1120,6 @@
     document.body.setAttribute("data-theme", themeName);
     document.body.setAttribute("data-reduce-motion", s.reduceMotion ? "true" : "false");
     var party = !!s.partyMode;
-    $("aura-card").hidden = party;
-    if(party){auItems=null;$("aura-results").textContent="";$("aura-diag").textContent="";}
     var allSources = s.sources || [];
     var readyCloudSources = party ? [] : allSources.filter(function(item){ return item.enabled && item.accountFeedReady; });
     var needsLoginCloudSources = party ? [] : allSources.filter(function(item){ return item.enabled && item.accountFeedNeedsLogin; });
@@ -1312,13 +1202,6 @@
         tags.push(s.mvFill ? "铺满屏幕" : "适应屏幕");
       } else {
         if (s.source) tags.push(s.source);
-        if (Array.isArray(s.streamBadges) && s.streamBadges.length) {
-          s.streamBadges.forEach(function(badge){
-            if (badge && tags.indexOf(badge) === -1) tags.push(badge);
-          });
-        } else if (s.streamFormat) {
-          tags.push(s.streamFormat);
-        }
         if (s.personalRadarActive) tags.push(s.personalRadarLoading ? "私人雷达 · 续曲中…" : "私人雷达 · 无限续播");
         else if (s.radioActive) tags.push("极光电台 · 无限续播");
         tags.push("第 " + (s.queueIndex || 1) + " / " + s.queueSize + " 首");
@@ -2872,78 +2755,6 @@
   $("sources-update").addEventListener("click", function(){ submitAction(null, "sourcesUpdate", "", $("sources-result")); });
 
   /* ---- 与电视的往返 ---- */
-  // No HTML is ever constructed from NAS metadata, DSP names, or user input.
-  var auItems=null,auSeq=0,auDiagBusy=false,auLastSync=0,auKnownMode="",auSyncTimer=null;
-  var auKinds={TRACKS:"全部歌曲",ALBUMS:"专辑",ARTISTS:"艺术家",ALBUM_ARTISTS:"专辑艺术家",FOLDERS:"文件夹",GENRES:"流派",PLAYLISTS:"歌单",FAVORITES:"收藏",RECENT_ADDED:"最近添加",RECENT_PLAYED:"最近播放",MOST_PLAYED:"播放次数",RANDOM:"随机曲目"};
-  function auStatus(s){$("aura-status").textContent=s;}
-  function au(op,params){return send("aura",JSON.stringify(Object.assign({op:op},params||{})),null,$("aura-status")).then(function(r){if(!r.ok)auStatus(r.error||"操作未完成");return r;});}
-  function auButton(parent,label,cb,cls){var el=document.createElement("button");el.type="button";el.className=cls||"aura-sm-btn";el.textContent=label;el.addEventListener("click",cb);parent.appendChild(el);return el;}
-  function auBrowse(op,params){var n=++auSeq;return au(op,params).then(function(r){if(!r.ok||!r.ref||n!==auSeq)return;auItems=r;var parent=$("aura-results");parent.textContent="";
-    $("aura-page").textContent=(auKinds[r.kind]||"子目录")+" · 第 "+r.page+" 页";
-    $("aura-prev").disabled=r.page<=1;$("aura-next").disabled=!r.more;$("aura-play").disabled=!r.songs.length;
-    $("aura-play").textContent=r.kind==="ALBUM_TRACKS"?"播放整张专辑":r.kind==="PLAYLIST_TRACKS"?"播放完整歌单":(r.kind==="ARTIST_TRACKS"||r.kind==="GENRE_TRACKS")?"播放全部分类":"播放本页";
-    r.groups.forEach(function(title,i){var row=document.createElement("div");row.className="aura-item";parent.appendChild(row);
-      var acts=document.createElement("div");acts.className="aura-item-acts";row.appendChild(acts);
-      auButton(acts,title,function(){auBrowse("open",{ref:r.ref,index:i});},"aura-sm-btn on");
-      if(r.kind==="PLAYLISTS"){
-        auButton(acts,"改名",function(){var name=window.prompt("歌单新名称",title);if(name&&name.trim())au("renamePlaylist",{ref:r.ref,index:i,name:name.trim()}).then(function(x){if(x.ok)$("aura-browse-refresh").click();});});
-        auButton(acts,"删除歌单",function(){if(window.confirm("删除飞牛歌单「"+title+"」？不会删除音乐文件。"))au("deletePlaylist",{ref:r.ref,index:i,confirm:true}).then(function(x){if(x.ok)$("aura-browse-refresh").click();});});
-      }});
-    r.songs.forEach(function(s,i){var row=document.createElement("div");row.className="aura-item";parent.appendChild(row);
-      var label=document.createElement("p");label.className="aura-item-title";row.appendChild(label);
-      var favState=r.kind==="FAVORITES"||Boolean(s.fav);
-      function renderSongTitle(){label.textContent=(favState?"★ ":"")+s.title+" · "+s.artist;}
-      renderSongTitle();
-      var btns=document.createElement("div");btns.className="aura-item-acts";row.appendChild(btns);
-      function cmd(op,extra){return au(op,Object.assign({ref:r.ref,index:i},extra||{})).then(function(x){if(x.ok)auStatus("操作已提交："+s.title);return x;});}
-      auButton(btns,"播放",function(){cmd("play");},"aura-sm-btn on");auButton(btns,"加入队列",function(){cmd("queue");});
-      var favBtn=auButton(btns,"收藏",function(){var next=!favState;cmd("favorite",{enabled:next}).then(function(x){if(x&&x.ok){favState=Boolean(x.fav);s.fav=favState;renderSongTitle();renderFavBtn();}});});
-      function renderFavBtn(){favBtn.textContent=favState?"取消收藏":"收藏";}
-      renderFavBtn();
-      auButton(btns,"加到歌单",function(){au("browse",{kind:"PLAYLISTS"}).then(function(p){if(!p.ok||!p.ref)return;
-        var selector=document.createElement("select");selector.className="aura-select";p.groups.forEach(function(t,j){var o=document.createElement("option");o.value=String(j);o.textContent=t;selector.appendChild(o);});
-        if(!p.groups.length){auStatus("没有可选歌单");return;}btns.appendChild(selector);auButton(btns,"加入所选歌单",function(){cmd("addToPlaylist",{playlistRef:p.ref,playlistIndex:Number(selector.value)});},"aura-sm-btn on");});});
-      if(r.kind==="PLAYLIST_TRACKS")auButton(btns,"移出此歌单",function(){if(window.confirm("仅将此曲目移出歌单？"))cmd("removeFromPlaylist",{confirm:true}).then(function(x){if(x&&x.ok)auBrowse("page",{ref:r.ref,step:0,refresh:true});});});});
-  });}
-  Object.keys(auKinds).forEach(function(k){var o=document.createElement("option");o.textContent=auKinds[k];o.value=k;$("aura-kind").appendChild(o);});
-  $("aura-browse").onclick=function(){auBrowse("browse",{kind:$("aura-kind").value});};
-  $("aura-browse-refresh").onclick=function(){if(auItems&&auItems.ref){auBrowse("page",{ref:auItems.ref,step:0,refresh:true});}else{auBrowse("browse",{kind:$("aura-kind").value,refresh:true});}};
-  $("aura-search").onsubmit=function(e){e.preventDefault();auBrowse("browse",{kind:"SEARCH",query:$("aura-term").value});};
-  $("aura-prev").onclick=function(){if(auItems)auBrowse("page",{ref:auItems.ref,step:-1});};
-  $("aura-next").onclick=function(){if(auItems)auBrowse("page",{ref:auItems.ref,step:1});};
-  $("aura-play").onclick=function(){if(!auItems)return;var k=auItems.kind;au(k==="ALBUM_TRACKS"?"playAlbum":k==="PLAYLIST_TRACKS"?"playPlaylist":(k==="ARTIST_TRACKS"||k==="GENRE_TRACKS")?"playAlbum":"playPage",{ref:auItems.ref});};
-  $("aura-create").onclick=function(){var n=window.prompt("新歌单名称");if(n&&n.trim())au("createPlaylist",{name:n.trim()}).then(function(x){if(x.ok){$("aura-kind").value="PLAYLISTS";$("aura-browse-refresh").click();}});};
-  function auAudio(userAction){if(auDiagBusy||preview)return;auDiagBusy=true;auLastSync=Date.now();au("audio").then(function(r){
-    if(r.ok){var last=auKnownMode;auKnownMode=r.mode||"";$("aura-diag").textContent=(r.text||"未知")+"\n播放器音量："+r.volume+"%";
-      if(last!==auKnownMode||userAction)$("aura-mode").value=auKnownMode;
-      if(userAction||!$("aura-replay").dataset.dirty)$("aura-replay").value=r.replayMode||"OFF";
-      if(r.presetApo&&!$("aura-eq").dataset.dirty)$("aura-eq").value=r.presetApo;
-    }auDiagBusy=false;
-  },function(){auDiagBusy=false;});}
-  function auPermitDsp(){return auKnownMode==="DSP"||window.confirm("应用此设置会切换到 Hi-Fi DSP，并停止源码直通。继续？");}
-  function auConfig(params){return au("configure",params).then(function(r){if(r.ok){auStatus("电视已确认设置");auAudio(true);}});}
-  $("aura-refresh").onclick=function(){auAudio(true);};
-  $("aura-card").addEventListener("toggle",function(){if(this.open)auAudio(true);});
-  $("aura-volume-down").onclick=function(){au("volume",{step:-1}).then(function(r){if(r.ok)auAudio(false);});};
-  $("aura-volume-up").onclick=function(){au("volume",{step:1}).then(function(r){if(r.ok)auAudio(false);});};
-  $("aura-mode-save").onclick=function(){var m=$("aura-mode").value;if(m!=="DSP"||auPermitDsp())auConfig({mode:m});};
-  $("aura-rg-save").onclick=function(){if(auPermitDsp())auConfig({mode:"DSP",replayMode:$("aura-replay").value});};
-  $("aura-replay").onchange=function(){this.dataset.dirty="1";};
-  $("aura-eq").oninput=function(){this.dataset.dirty="1";};
-  $("aura-eq-file").onchange=function(){var f=this.files[0];if(!f)return;if(f.size>65000){auStatus("EQ 文件太大");return;}var reader=new FileReader();reader.onload=function(){var v=String(reader.result);if(v.length>20000){auStatus("EQ 文本超过上限");return;}$("aura-eq").value=v;$("aura-eq").dataset.dirty="1";};reader.readAsText(f);};
-  $("aura-eq-save").onclick=function(){if(auPermitDsp())auConfig({mode:"DSP",eq:$("aura-eq").value});};
-  var auFreqs={10:[31.5,63,125,250,500,1000,2000,4000,8000,16000],15:[25,40,63,100,160,250,400,630,1000,1600,2500,4000,6300,10000,16000],31:[20,25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000]};
-  function auDrawGeq(){var root=$("aura-geq");root.textContent="";auFreqs[$("aura-geq-size").value].forEach(function(f){var row=document.createElement("label");row.className="aura-geq-cell";row.textContent=f+" Hz";var input=document.createElement("input");input.type="number";input.min="-24";input.max="24";input.step="0.1";input.value="0";input.dataset.hz=String(f);row.appendChild(input);root.appendChild(row);});}
-  $("aura-geq-size").onchange=auDrawGeq;auDrawGeq();
-  $("aura-geq-save").onclick=function(){if(!auPermitDsp())return;var n=Number($("aura-geq-size").value),q=1/(Math.pow(2,0.5*(n===10?1:n===15?2/3:1/3))-Math.pow(2,-0.5*(n===10?1:n===15?2/3:1/3)));
-    var bands=Array.from($("aura-geq").querySelectorAll("input")).map(function(x){return {type:"PEAK",enabled:true,hz:Number(x.dataset.hz),gainDb:Number(x.value),q:q};});
-    if(bands.some(function(b){return !isFinite(b.gainDb)||Math.abs(b.gainDb)>24;})){auStatus("均衡增益必须为 ±24 dB 范围内的数值");return;}
-    auConfig({mode:"DSP",eq:JSON.stringify({version:1,preampDb:0,bands:bands})});};
-  $("aura-ir-off").onclick=function(){if(auPermitDsp())auConfig({mode:"DSP",disableFir:true});};
-  $("aura-ir-send").onclick=function(){var f=$("aura-wav").files[0];if(!f||f.size<44||f.size>524288){auStatus("请选择不超过 512 KiB 的 WAV 脉冲响应");return;}if(!auPermitDsp())return;
-      var rr=new FileReader();rr.onload=function(){var a=String(rr.result).split(",");if(a.length!==2)return;au("fir",{mode:"DSP",wav:a[1],gain:Number($("aura-ir-gain").value)}).then(function(r){if(r.ok){auStatus("FIR 已保存并应用");auAudio(true);}});};rr.readAsDataURL(f);};
-  auSyncTimer=setInterval(function(){if(!document.hidden && !preview && tab==="settings" && $("aura-card").open && !$("aura-card").hidden && Date.now()-auLastSync>=4800)auAudio(false);},5000);
-
   function send(type, value, after, feedback){
     var body = JSON.stringify({type:type, value:value == null ? "" : String(value), cid:partyClientId});
     if (preview){

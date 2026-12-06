@@ -279,6 +279,7 @@ internal object LyricSources {
     internal fun mergeSupplementalTranslation(primary: LyricPayload, supplemental: LyricPayload?): LyricPayload {
         if (supplemental == null) return primary
         val primaryLines = primary.lines()
+        if (primaryLines.isEmpty()) return primary
         val hasPrimaryTranslation = primary.translation.isNotBlank() ||
             primaryLines.any { !it.translation.isNullOrBlank() || it.additionalLines.isNotEmpty() }
         if (hasPrimaryTranslation) return primary
@@ -286,29 +287,55 @@ internal object LyricSources {
         val supRoma = supplemental.romanization
         if (supTrans.isBlank() && supRoma.isBlank()) return primary
 
-        val timed = primary.timedLines
-        if (timed != null) {
-            val transLines = if (supTrans.isNotBlank()) Lyrics.parse(supTrans) else emptyList()
-            val romaLines = if (supRoma.isNotBlank() && primary.romanization.isBlank()) Lyrics.parse(supRoma) else emptyList()
-            val aligned = timed.map { line ->
-                val tr = transLines.minByOrNull { abs(it.timeMs - line.timeMs) }
-                    ?.takeIf { abs(it.timeMs - line.timeMs) <= 150L }?.text
-                val rm = romaLines.minByOrNull { abs(it.timeMs - line.timeMs) }
-                    ?.takeIf { abs(it.timeMs - line.timeMs) <= 150L }?.text
-                line.copy(
-                    translation = tr ?: line.translation,
-                    romanization = rm ?: line.romanization,
-                )
+        val baseLines = primary.timedLines ?: primaryLines
+        val transLines = if (supTrans.isNotBlank()) Lyrics.parse(supTrans) else emptyList()
+        val romaLines = if (supRoma.isNotBlank() && primary.romanization.isBlank()) Lyrics.parse(supRoma) else emptyList()
+
+        fun matchAuxiliary(
+            sourceLines: List<LyricLine>,
+            used: BooleanArray,
+            targetTimeMs: Long,
+        ): String? {
+            if (sourceLines.isEmpty()) return null
+            var bestIdx = -1
+            var bestDelta = Long.MAX_VALUE
+            for (i in sourceLines.indices) {
+                if (used[i]) continue
+                val candidateText = sourceLines[i].text.trim()
+                if (candidateText.isEmpty()) continue
+                val delta = abs(sourceLines[i].timeMs - targetTimeMs)
+                if (delta <= 600L) {
+                    val betterTier = (delta <= 150L) && (bestDelta > 150L)
+                    val sameTierCloser = ((delta <= 150L) == (bestDelta <= 150L)) && delta < bestDelta
+                    if (bestIdx < 0 || betterTier || sameTierCloser) {
+                        bestIdx = i
+                        bestDelta = delta
+                    }
+                }
             }
-            return primary.copy(
-                translation = supTrans,
-                romanization = primary.romanization.ifBlank { supRoma },
-                timedLines = aligned,
+            if (bestIdx < 0) return null
+            used[bestIdx] = true
+            return sourceLines[bestIdx].text
+        }
+
+        val usedTrans = BooleanArray(transLines.size)
+        val usedRoma = BooleanArray(romaLines.size)
+        var matchedCount = 0
+        val aligned = baseLines.map { line ->
+            val tr = matchAuxiliary(transLines, usedTrans, line.timeMs)
+            val rm = matchAuxiliary(romaLines, usedRoma, line.timeMs)
+            if (!tr.isNullOrBlank() || !rm.isNullOrBlank()) matchedCount++
+            line.copy(
+                translation = tr ?: line.translation,
+                romanization = rm ?: line.romanization,
             )
         }
+        if (matchedCount == 0) return primary
+
         return primary.copy(
             translation = supTrans,
             romanization = primary.romanization.ifBlank { supRoma },
+            timedLines = aligned,
         )
     }
 }

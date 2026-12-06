@@ -157,6 +157,7 @@ import tv.prism.playback.EXTRA_OPEN_PLAYER
 import tv.prism.playback.audioMediaItem
 import tv.prism.playback.songMediaMetadata
 import tv.prism.playback.AudioStreamFacts
+import tv.prism.playback.AuraBadgeRuntime
 import tv.prism.playback.PlayerAudioBadges
 import tv.prism.playback.PlaybackStallWatchdog
 import tv.prism.playback.QmcDecryptionException
@@ -164,6 +165,7 @@ import tv.prism.playback.StallAction
 import tv.prism.playback.audioStreamLabel
 import tv.prism.playback.buildPlayerAudioBadges
 import tv.prism.playback.extractAudioStreamFacts
+import tv.prism.playback.formatMergedStreamLabel
 import tv.prism.audio.signal.AuraCommands
 import tv.prism.ui.aura.audioCommand
 import tv.prism.sources.AppPlugins
@@ -410,9 +412,7 @@ class MainActivity : ComponentActivity() {
     internal var recovery: PlaybackRecovery? = null
     internal var streamFormat by mutableStateOf("")
     internal var streamFacts by mutableStateOf(AudioStreamFacts())
-    internal var auraBadgeMode by mutableStateOf("")
-    internal var auraBadgeFloat by mutableStateOf(false)
-    internal var auraBadgeRoute by mutableStateOf("")
+    internal var auraBadgeRuntime by mutableStateOf(AuraBadgeRuntime())
     private var badgeSnapshotJob: Job? = null
     /* The tier of the stream that is actually playing, blank until a source resolves one.
        The preference is what to ask for; this is what came back after the ladder ran. */
@@ -460,6 +460,8 @@ class MainActivity : ComponentActivity() {
     internal var lyricFontLevel by mutableStateOf("标准")
     internal var hideHeading by mutableStateOf(true)
     internal var subLyrics by mutableStateOf(true)
+    internal var lyricTranslating by mutableStateOf(false)
+    private var currentLyricPayload: LyricPayload? = null
     internal var lyricCalibrationMs by mutableStateOf(0L)
     internal var lyricLrclib by mutableStateOf(false)
     internal var lyricKugou by mutableStateOf(false)
@@ -735,18 +737,24 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun resolveLyricsForTrack(plugin: Plugin, song: Song): LyricPayload? {
         val externalSources = enabledExternalLyricSources()
-        if (externalSources.isEmpty()) return pluginLyric(plugin, song)
-        if (plugin.id == tv.prism.fn.FnMusic.ID) {
-            pluginLyric(plugin,song)?.let { return it }; return (LyricSources.fetchExternal(song, externalSources) as? LyricLookup.Found)?.payload
+        val base = when {
+            externalSources.isEmpty() -> pluginLyric(plugin, song)
+            plugin.id == tv.prism.fn.FnMusic.ID ->
+                pluginLyric(plugin, song) ?: (LyricSources.fetchExternal(song, externalSources) as? LyricLookup.Found)?.payload
+            else -> when (val race = headStartRace(
+                headStartMs = lyricHeadStartMs,
+                enableFallback = true,
+                primary = { primaryLyricRacer(plugin, song) },
+                fallback = { externalLyricRacer(song, externalSources) },
+            )) {
+                is RaceResult.Won -> race.value.takeIf { it.hasContent }
+                is RaceResult.Exhausted -> null
+            }
         }
-        return when (val race = headStartRace(
-            headStartMs = lyricHeadStartMs,
-            enableFallback = true,
-            primary = { primaryLyricRacer(plugin, song) },
-            fallback = { externalLyricRacer(song, externalSources) },
-        )) {
-            is RaceResult.Won -> race.value.takeIf { it.hasContent }
-            is RaceResult.Exhausted -> null
+        return if (base != null && subLyrics && LyricSources.NETEASE in externalSources) {
+            enrichPayloadTranslation(song, base)
+        } else {
+            base
         }
     }
 
@@ -843,10 +851,17 @@ class MainActivity : ComponentActivity() {
                 lyricProbes = emptyMap()
                 lyricProbeKey = ""
             }
+            currentLyricPayload = pre.lyrics
+            lyricTranslating = false
             lyrics = pre.parsedLyrics
             lyricSourceLabel = pre.lyrics?.source.orEmpty()
             lyricActiveSource = pre.lyrics?.sourceId.orEmpty()
             lyricStatus = pre.lyricStatus
+            if (subLyrics && pre.lyrics != null && LyricSources.NETEASE in enabledExternalLyricSources() &&
+                pre.lyrics.sourceId != LyricSources.NETEASE && !currentLyricsHaveTranslation()
+            ) {
+                requestTranslationForCurrentTrack()
+            }
         } else {
             loadLyrics(pre.plugin, pre.streamSong)
         }
@@ -882,6 +897,7 @@ class MainActivity : ComponentActivity() {
         playingQuality = pre.quality
         streamFormat = ""
         streamFacts = AudioStreamFacts()
+        auraBadgeRuntime = AuraBadgeRuntime()
         seekHold.clear()
         positionMs = 0L
         durationMs = if (duration > 0L) duration else (pre.song.durationSeconds * 1000).toLong().coerceAtLeast(0L)
@@ -1003,6 +1019,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (qualitySwap == null || playbackPhase != PlaybackPhase.Switching) {
                         playbackPhase = PlaybackPhase.Ready
+                        refreshAuraBadgeSnapshot()
                         if (playbackDetail == "播放停滞，正在重新缓冲恢复…") playbackDetail = ""
                         if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
                             applySuppressionReason(playbackSuppressionReason)
@@ -1016,6 +1033,7 @@ class MainActivity : ComponentActivity() {
     private fun onAttemptActive(active: Boolean) {
         playbackActive = active
         if (!active) { lastPlayingSample = 0L; return }
+        refreshAuraBadgeSnapshot()
         if (recovery?.ready != null || qualitySwap?.ready != null) return
         failedSongs.clear()
         if (ActiveQueue.radio) {
@@ -2371,6 +2389,7 @@ class MainActivity : ComponentActivity() {
         seekHold.clear()
         streamFormat = ""
         streamFacts = AudioStreamFacts()
+        auraBadgeRuntime = AuraBadgeRuntime()
         qualityNoticeJob?.cancel(); qualityNotice = ""
         playingQuality = ""
         recovery?.ready?.cancel()
@@ -2391,6 +2410,8 @@ class MainActivity : ComponentActivity() {
         resetStream(player)
         stallWatchdog.reset(song.key, clearRetries = true)
         if (preloadedHit?.lyricResolved != true) {
+            currentLyricPayload = null
+            lyricTranslating = false
             lyrics = emptyList()
             lyricStatus = LyricStatus.Loading
         }
@@ -2911,6 +2932,8 @@ class MainActivity : ComponentActivity() {
             lyricProbeKey = ""
         }
         lyricJob = lifecycleScope.launch {
+            currentLyricPayload = null
+            lyricTranslating = false
             lyrics = emptyList()
             lyricSourceLabel = ""
             lyricActiveSource = ""
@@ -2943,6 +2966,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (token != lyricToken) return@launch
                 if (payload == null || !payload.hasContent) {
+                    currentLyricPayload = null
                     lyrics = emptyList()
                     lyricStatus = LyricStatus.Empty()
                     return@launch
@@ -2953,29 +2977,94 @@ class MainActivity : ComponentActivity() {
                     payload.sourceId != LyricSources.NETEASE &&
                     !currentLyricsHaveTranslation()
                 ) {
-                    val supplemental = (LyricSources.lookup(LyricSources.NETEASE, song) as? LyricLookup.Found)?.payload
-                    val enriched = LyricSources.mergeSupplementalTranslation(payload, supplemental)
-                    if (enriched !== payload && token == lyricToken) {
-                        publishLyric(enriched, token)
+                    lyricTranslating = true
+                    try {
+                        val enriched = enrichPayloadTranslation(song, payload)
+                        if (enriched !== payload && token == lyricToken) {
+                            publishLyric(enriched, token)
+                        }
+                    } finally {
+                        if (token == lyricToken) lyricTranslating = false
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { if (token == lyricToken) { lyrics = emptyList(); lyricStatus = LyricStatus.Error } }
+            catch (_: Exception) { if (token == lyricToken) { currentLyricPayload = null; lyrics = emptyList(); lyricStatus = LyricStatus.Error } }
         }
     }
 
     internal fun currentLyricsHaveTranslation(): Boolean =
         lyrics.any { !it.translation.isNullOrBlank() || it.supportingLines.isNotEmpty() }
 
-    internal fun refreshAuraBadgeSnapshot() {
+    private fun payloadHasTranslation(payload: LyricPayload): Boolean =
+        payload.translation.isNotBlank() ||
+            payload.lines().any { !it.translation.isNullOrBlank() || it.additionalLines.isNotEmpty() }
+
+    private suspend fun enrichPayloadTranslation(song: Song, payload: LyricPayload): LyricPayload {
+        if (payload.sourceId == LyricSources.NETEASE || payloadHasTranslation(payload)) return payload
+        val supplemental = (LyricSources.lookup(LyricSources.NETEASE, song) as? LyricLookup.Found)?.payload
+        return LyricSources.mergeSupplementalTranslation(payload, supplemental)
+    }
+
+    internal fun requestTranslationForCurrentTrack() {
+        val song = playbackSong() ?: return
+        val basePayload = currentLyricPayload ?: return
+        if (!subLyrics || lyrics.isEmpty() || currentLyricsHaveTranslation()) return
+        if (LyricSources.NETEASE !in enabledExternalLyricSources()) return
+        if (lyricTranslating) return
+        val expectedToken = lyricToken
+        lifecycleScope.launch {
+            lyricTranslating = true
+            try {
+                val enriched = enrichPayloadTranslation(song, basePayload)
+                if (enriched !== basePayload && expectedToken == lyricToken) {
+                    publishLyric(enriched, expectedToken)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing lyrics untouched if supplemental translation fails.
+            } finally {
+                if (expectedToken == lyricToken) lyricTranslating = false
+            }
+        }
+    }
+
+    private fun parseAuraBadgeRuntime(bundle: Bundle): AuraBadgeRuntime = AuraBadgeRuntime(
+        mode = bundle.getString("mode").orEmpty(),
+        dspFloatActive = bundle.getBoolean("dspFloatActive", false),
+        routeLabel = bundle.getString("routeLabel").orEmpty(),
+        sourceMime = bundle.getString("sourceSampleMime").orEmpty(),
+        sourceCodecs = bundle.getString("sourceCodecs").orEmpty(),
+        sourceSampleRateHz = bundle.getInt("sourceSampleRate", 0).coerceAtLeast(0),
+        sourceChannelCount = bundle.getInt("sourceChannelCount", 0).coerceAtLeast(0),
+        sourceBitrateBps = bundle.getInt("sourceBitrate", 0).coerceAtLeast(0),
+        sourcePcmEncoding = bundle.getInt("sourcePcmEncoding", C.ENCODING_INVALID),
+        decodedPcmEncoding = bundle.getInt("decodedPcmEncoding", C.ENCODING_INVALID),
+        outputEncoding = bundle.getInt("outputEncoding", C.ENCODING_INVALID),
+        outputPassthrough = bundle.getBoolean("outputPassthrough", false),
+        outputOffload = bundle.getBoolean("outputOffload", false),
+    )
+
+    internal fun refreshAuraBadgeSnapshot(retryUntilOutput: Boolean = true) {
         val c = controller ?: return
         badgeSnapshotJob?.cancel()
         badgeSnapshotJob = lifecycleScope.launch {
-            runCatching {
-                val bundle = c.audioCommand(AuraCommands.snapshot)
-                auraBadgeMode = bundle.getString("mode").orEmpty()
-                auraBadgeFloat = bundle.getBoolean("dspFloatActive", false)
-                auraBadgeRoute = bundle.getString("routeLabel").orEmpty()
+            suspend fun pullOnce(): AuraBadgeRuntime? = runCatching {
+                parseAuraBadgeRuntime(c.audioCommand(AuraCommands.snapshot)).also { runtime ->
+                    auraBadgeRuntime = runtime
+                    val merged = formatMergedStreamLabel(streamFacts, runtime)
+                    if (merged.isNotBlank()) streamFormat = merged
+                }
+            }.getOrNull()
+
+            val first = pullOnce()
+            if (retryUntilOutput && first != null && first.outputEncoding == C.ENCODING_INVALID) {
+                delay(450L)
+                val second = pullOnce()
+                if (second != null && second.outputEncoding == C.ENCODING_INVALID) {
+                    delay(750L)
+                    pullOnce()
+                }
             }
         }
     }
@@ -2983,15 +3072,15 @@ class MainActivity : ComponentActivity() {
     internal fun currentAudioBadges(song: Song? = playbackSong()): PlayerAudioBadges = buildPlayerAudioBadges(
         facts = streamFacts,
         catalogSpec = song?.data?.optJSONObject("fnSource"),
-        auraMode = auraBadgeMode,
-        dspFloatActive = auraBadgeFloat,
-        routeLabel = auraBadgeRoute,
         qualityFallback = playingQuality.ifBlank { tierFor(song) },
+        runtime = auraBadgeRuntime,
+        durationSeconds = (durationMs / 1000.0).takeIf { it > 0.0 } ?: (song?.durationSeconds ?: 0.0),
     )
 
     private suspend fun publishLyric(payload: LyricPayload, token: Int) {
         val parsed = withContext(Dispatchers.Default) { payload.lines() }
         if (token != lyricToken) return
+        currentLyricPayload = payload
         lyrics = parsed
         lyricSourceLabel = payload.source
         lyricActiveSource = payload.sourceId
