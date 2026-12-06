@@ -3406,6 +3406,7 @@ internal fun MainActivity.PrismApp() {
                                 song != null && libraryState.favorites.any { it.key == song.key }, tierFor(song), playingQuality,
                                 playbackIndices().indexOf(queueIndex).coerceAtLeast(0), queue.size, playbackPhase, playbackDetail,
                                 streamFormat,
+                                audioBadges = currentAudioBadges(streamSong),
                                 streamSeekable = streamSeekable,
                                 playbackSource = streamSong,
                                 onOtherSources = if (streamSong != null && otherSources.isNotEmpty()) {

@@ -267,11 +267,48 @@ internal object LyricSources {
             ?: lyric.optJSONObject("lrc")?.optString("lyric").orEmpty()
         if (text.isBlank()) return null
         return LyricPayload(
-            text,
-            lyric.optJSONObject("tlyric")?.optString("lyric").orEmpty(),
-            label(NETEASE),
-            best.second,
-            NETEASE,
+            text = text,
+            translation = lyric.optJSONObject("tlyric")?.optString("lyric").orEmpty(),
+            source = label(NETEASE),
+            score = best.second,
+            sourceId = NETEASE,
+            romanization = lyric.optJSONObject("romalrc")?.optString("lyric").orEmpty(),
+        )
+    }
+
+    internal fun mergeSupplementalTranslation(primary: LyricPayload, supplemental: LyricPayload?): LyricPayload {
+        if (supplemental == null) return primary
+        val primaryLines = primary.lines()
+        val hasPrimaryTranslation = primary.translation.isNotBlank() ||
+            primaryLines.any { !it.translation.isNullOrBlank() || it.additionalLines.isNotEmpty() }
+        if (hasPrimaryTranslation) return primary
+        val supTrans = supplemental.translation
+        val supRoma = supplemental.romanization
+        if (supTrans.isBlank() && supRoma.isBlank()) return primary
+
+        val timed = primary.timedLines
+        if (timed != null) {
+            val transLines = if (supTrans.isNotBlank()) Lyrics.parse(supTrans) else emptyList()
+            val romaLines = if (supRoma.isNotBlank() && primary.romanization.isBlank()) Lyrics.parse(supRoma) else emptyList()
+            val aligned = timed.map { line ->
+                val tr = transLines.minByOrNull { abs(it.timeMs - line.timeMs) }
+                    ?.takeIf { abs(it.timeMs - line.timeMs) <= 150L }?.text
+                val rm = romaLines.minByOrNull { abs(it.timeMs - line.timeMs) }
+                    ?.takeIf { abs(it.timeMs - line.timeMs) <= 150L }?.text
+                line.copy(
+                    translation = tr ?: line.translation,
+                    romanization = rm ?: line.romanization,
+                )
+            }
+            return primary.copy(
+                translation = supTrans,
+                romanization = primary.romanization.ifBlank { supRoma },
+                timedLines = aligned,
+            )
+        }
+        return primary.copy(
+            translation = supTrans,
+            romanization = primary.romanization.ifBlank { supRoma },
         )
     }
 }

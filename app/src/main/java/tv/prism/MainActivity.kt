@@ -156,10 +156,16 @@ import tv.prism.playback.ACTION_OPEN_PLAYER
 import tv.prism.playback.EXTRA_OPEN_PLAYER
 import tv.prism.playback.audioMediaItem
 import tv.prism.playback.songMediaMetadata
+import tv.prism.playback.AudioStreamFacts
+import tv.prism.playback.PlayerAudioBadges
 import tv.prism.playback.PlaybackStallWatchdog
 import tv.prism.playback.QmcDecryptionException
 import tv.prism.playback.StallAction
 import tv.prism.playback.audioStreamLabel
+import tv.prism.playback.buildPlayerAudioBadges
+import tv.prism.playback.extractAudioStreamFacts
+import tv.prism.audio.signal.AuraCommands
+import tv.prism.ui.aura.audioCommand
 import tv.prism.sources.AppPlugins
 import tv.prism.sources.SourcePlatforms
 import tv.prism.sources.PluginWorkers
@@ -403,6 +409,11 @@ class MainActivity : ComponentActivity() {
     internal var autoSourceFallback by mutableStateOf(false)
     internal var recovery: PlaybackRecovery? = null
     internal var streamFormat by mutableStateOf("")
+    internal var streamFacts by mutableStateOf(AudioStreamFacts())
+    internal var auraBadgeMode by mutableStateOf("")
+    internal var auraBadgeFloat by mutableStateOf(false)
+    internal var auraBadgeRoute by mutableStateOf("")
+    private var badgeSnapshotJob: Job? = null
     /* The tier of the stream that is actually playing, blank until a source resolves one.
        The preference is what to ask for; this is what came back after the ladder ran. */
     internal var playingQuality by mutableStateOf("")
@@ -624,6 +635,8 @@ class MainActivity : ComponentActivity() {
             val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
             val format = group?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
             streamFormat = format?.let(::audioStreamLabel).orEmpty()
+            streamFacts = format?.let(::extractAudioStreamFacts) ?: AudioStreamFacts()
+            refreshAuraBadgeSnapshot()
         }
     }
 
@@ -868,6 +881,7 @@ class MainActivity : ComponentActivity() {
         loadedKey = pre.song.key
         playingQuality = pre.quality
         streamFormat = ""
+        streamFacts = AudioStreamFacts()
         seekHold.clear()
         positionMs = 0L
         durationMs = if (duration > 0L) duration else (pre.song.durationSeconds * 1000).toLong().coerceAtLeast(0L)
@@ -2356,6 +2370,7 @@ class MainActivity : ComponentActivity() {
         val pinEligible = pinSource && streamSong.key != song.key
         seekHold.clear()
         streamFormat = ""
+        streamFacts = AudioStreamFacts()
         qualityNoticeJob?.cancel(); qualityNotice = ""
         playingQuality = ""
         recovery?.ready?.cancel()
@@ -2933,10 +2948,46 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 publishLyric(payload, token)
+                if (token == lyricToken && subLyrics &&
+                    LyricSources.NETEASE in externalSources &&
+                    payload.sourceId != LyricSources.NETEASE &&
+                    !currentLyricsHaveTranslation()
+                ) {
+                    val supplemental = (LyricSources.lookup(LyricSources.NETEASE, song) as? LyricLookup.Found)?.payload
+                    val enriched = LyricSources.mergeSupplementalTranslation(payload, supplemental)
+                    if (enriched !== payload && token == lyricToken) {
+                        publishLyric(enriched, token)
+                    }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { if (token == lyricToken) { lyrics = emptyList(); lyricStatus = LyricStatus.Error } }
         }
     }
+
+    internal fun currentLyricsHaveTranslation(): Boolean =
+        lyrics.any { !it.translation.isNullOrBlank() || it.supportingLines.isNotEmpty() }
+
+    internal fun refreshAuraBadgeSnapshot() {
+        val c = controller ?: return
+        badgeSnapshotJob?.cancel()
+        badgeSnapshotJob = lifecycleScope.launch {
+            runCatching {
+                val bundle = c.audioCommand(AuraCommands.snapshot)
+                auraBadgeMode = bundle.getString("mode").orEmpty()
+                auraBadgeFloat = bundle.getBoolean("dspFloatActive", false)
+                auraBadgeRoute = bundle.getString("routeLabel").orEmpty()
+            }
+        }
+    }
+
+    internal fun currentAudioBadges(song: Song? = playbackSong()): PlayerAudioBadges = buildPlayerAudioBadges(
+        facts = streamFacts,
+        catalogSpec = song?.data?.optJSONObject("fnSource"),
+        auraMode = auraBadgeMode,
+        dspFloatActive = auraBadgeFloat,
+        routeLabel = auraBadgeRoute,
+        qualityFallback = playingQuality.ifBlank { tierFor(song) },
+    )
 
     private suspend fun publishLyric(payload: LyricPayload, token: Int) {
         val parsed = withContext(Dispatchers.Default) { payload.lines() }
@@ -3544,6 +3595,11 @@ class MainActivity : ComponentActivity() {
 
         val currentMvSong = activeMvSong ?: current
         val mvState = if (activeMv != null) mvRemote?.read() else null
+        val badges = currentAudioBadges(stream)
+        val badgeList = buildList {
+            if (badges.primary.isNotBlank()) add(badges.primary)
+            badges.tags.forEach { add(it.label) }
+        }
         return PhoneRemoteSnapshot().apply {
             playback(
                 queue = queue, queueIndex = queueIndex, order = playbackIndices(), offset = phoneQueueOffset,
@@ -3553,6 +3609,7 @@ class MainActivity : ComponentActivity() {
                 duration = mvState?.duration ?: durationMs,
                 quality = playingQuality.ifBlank { tierFor(stream) },
                 streamFormat = streamFormat, mode = playMode.id, radioActive = ActiveQueue.radio,
+                streamBadges = badgeList,
                 favorite = current != null && libraryState.favorites.any { it.key == current.key },
                 qualities = qualities, phase = playbackPhase,
                 advancing = mvState?.advancing ?: (playbackPhase == PlaybackPhase.Ready && playbackActive && activeMv == null),

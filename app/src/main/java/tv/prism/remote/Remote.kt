@@ -1136,6 +1136,7 @@ internal class PhoneRemoteSnapshot {
         playing: Boolean, position: Long, duration: Long, quality: String, streamFormat: String,
         mode: String, radioActive: Boolean, favorite: Boolean, qualities: List<String>,
         phase: PlaybackPhase, advancing: Boolean, seekable: Boolean,
+        streamBadges: List<String> = emptyList(),
         hasMv: Boolean = false, mvActive: Boolean = false, mvTitle: String = "",
         mvArtist: String = "", mvSongKey: String = "",
         mvQuality: String = "", mvLoop: Boolean = false, mvSpeed: Float = 1f,
@@ -1196,6 +1197,7 @@ internal class PhoneRemoteSnapshot {
             .put("quality", quality)
             .put("qualityLabel", audioQualityLabel(quality))
             .put("streamFormat", streamFormat)
+            .put("streamBadges", JSONArray(streamBadges))
             .put("mode", mode)
             .put("radioActive", radioActive)
             .put("personalRadarActive", personalRadarActive)

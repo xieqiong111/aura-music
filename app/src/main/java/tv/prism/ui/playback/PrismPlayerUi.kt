@@ -169,8 +169,11 @@ import tv.prism.ui.widgets.prismRowVisual
 import tv.prism.ui.widgets.rememberAmbience
 import tv.prism.lyrics.LyricLine
 import tv.prism.lyrics.LyricStatus
+import tv.prism.playback.AudioBadgeChip
+import tv.prism.playback.AudioBadgeTone
 import tv.prism.playback.PlaybackPhase
 import tv.prism.playback.PlaybackMode
+import tv.prism.playback.PlayerAudioBadges
 import tv.prism.playback.audioQualityLabel
 import tv.prism.playback.audioStreamBadge
 import tv.prism.lyrics.lineIndexAt
@@ -506,6 +509,7 @@ internal fun PrismPlayer(
     playing: Boolean, playMode: PlaybackMode, favorite: Boolean, quality: String, playingQuality: String,
     queueIndex: Int, queueSize: Int, phase: PlaybackPhase, playbackDetail: String,
     streamFormat: String,
+    audioBadges: PlayerAudioBadges = PlayerAudioBadges(""),
     streamSeekable: Boolean,
     hasMv: Boolean,
     mvResolving: Boolean = false,
@@ -571,9 +575,10 @@ internal fun PrismPlayer(
     val albumName = song?.album.orEmpty().takeIf { it.isNotBlank() }
     val sourceSong = playbackSource ?: song
     val stream = streamFormat
+    val hasSubLyrics = remember(lyrics) { lyrics.any { it.supportingLines.isNotEmpty() } }
     /* Show the actual decoded stream badge (e.g. "FLAC 24/96") once ExoPlayer reports it; fall back to tier label while resolving. */
-    val qualityText = remember(stream, playingTier) {
-        audioStreamBadge(stream).ifBlank { audioQualityLabel(playingTier) }
+    val qualityText = remember(stream, audioBadges.primary, playingTier) {
+        audioBadges.primary.ifBlank { audioStreamBadge(stream).ifBlank { audioQualityLabel(playingTier) } }
     }
 
     var visualMode by remember { mutableStateOf(PlayerVisualMode.Standard) }
@@ -644,6 +649,7 @@ internal fun PrismPlayer(
     val queueFocus = remember { FocusRequester() }
     val dotsFocus = remember { FocusRequester() }
     val mvFocus = remember { FocusRequester() }
+    val translateFocus = remember { FocusRequester() }
     val immersiveFocus = remember { FocusRequester() }
     val galleryFocus = remember { FocusRequester() }
     var topControl by remember { mutableStateOf("immersive") }
@@ -1167,16 +1173,39 @@ internal fun PrismPlayer(
             if (hasMv) {
                 PlayerIcon("mv", if (mvResolving) "正在解析 MV" else "MV", { onMv() },
                     Modifier.focusRequester(mvFocus).then(rememberControl(mvFocus)).then(controlFocus)
-                        .focusProperties { left = FocusRequester.Cancel; down = railFocus; right = immersiveFocus },
+                        .focusProperties { left = FocusRequester.Cancel; down = railFocus; right = translateFocus },
                     onFocused = { topControl = "mv"; hint = "观看 MV" },
                     text = if (mvResolving) "…" else "MV")
                 Spacer(Modifier.width(if (narrowChrome) 6.dp else 10.dp))
             }
+            PlayerIcon(
+                "layers",
+                if (subLyrics) "隐藏翻译歌词" else "显示翻译歌词",
+                { interaction++; onSubLyrics(!subLyrics) },
+                Modifier.focusRequester(translateFocus).then(rememberControl(translateFocus)).then(controlFocus)
+                    .focusProperties {
+                        down = railFocus
+                        left = if (hasMv) mvFocus else FocusRequester.Cancel
+                        right = immersiveFocus
+                    },
+                active = subLyrics && hasSubLyrics,
+                onFocused = {
+                    topControl = "translate"
+                    hint = when {
+                        hasSubLyrics && subLyrics -> "翻译歌词 · 已开启，按确定隐藏"
+                        hasSubLyrics -> "翻译歌词 · 已关闭，按确定显示"
+                        subLyrics -> "翻译歌词 · 已开启（当前曲目暂无译文）"
+                        else -> "翻译歌词 · 已关闭（开启后优先显示译文）"
+                    }
+                },
+                text = "译",
+            )
+            Spacer(Modifier.width(if (narrowChrome) 6.dp else 10.dp))
             PlayerIcon("immersion", "沉浸", { visualMode = PlayerVisualMode.Immersion; interaction++ },
                 Modifier.focusRequester(immersiveFocus).then(rememberControl(immersiveFocus)).then(controlFocus)
                     .focusProperties {
                         down = railFocus
-                        left = if (hasMv) mvFocus else FocusRequester.Cancel
+                        left = translateFocus
                         right = galleryFocus
                     },
                 onFocused = { topControl = "immersive"; hint = "沉浸播放 · 纯享居中歌词" })
@@ -1215,6 +1244,7 @@ internal fun PrismPlayer(
             ) {
                 IdentityText(
                     title = title, artistName = artistName, stream = qualityText,
+                    tags = audioBadges.tags,
                     platform = sourceSong?.platform,
                     status = if (lyricPending) "" else lyricStatus.message,
                     stacked = true, textAlpha = textAlpha,
@@ -1223,6 +1253,7 @@ internal fun PrismPlayer(
         } else {
             IdentityText(
                 title = title, artistName = artistName, stream = qualityText,
+                tags = audioBadges.tags,
                 platform = sourceSong?.platform, status = "", stacked = false, textAlpha = textAlpha,
                 modifier = Modifier.offset(x = identityX, y = identityY + artSize + identityGap).width(columnWidth),
             )
@@ -1328,6 +1359,7 @@ internal fun PrismPlayer(
                         down = playFocus
                         up = when {
                             topControl == "mv" && hasMv -> mvFocus
+                            topControl == "translate" -> translateFocus
                             topControl == "gallery" -> galleryFocus
                             else -> immersiveFocus
                         }
@@ -1496,7 +1528,7 @@ internal fun PrismPlayer(
                 scaleOut(tween(if (motion) 280 else 0, easing = FastOutSlowInEasing), targetScale = 1.018f),
         ) {
             AmbientGallery(
-                song = song, lyrics = lyrics, active = active,
+                song = song, lyrics = lyrics, active = active, subLyrics = subLyrics,
                 clock = transportClock, duration = duration,
                 playing = playing, phase = phase,
                 level = l2Level, barVisible = l2Bar, motion = motion, focus = l2Focus,
@@ -1521,7 +1553,7 @@ internal fun PrismPlayer(
                 playMode = playMode, radioActive = radioActive, radioLoading = radioLoading,
                 canArtist = artistName != null && onArtist != null, canAlbum = albumName != null && onAlbum != null,
                 hideHeading = hideHeading, onHideHeading = onHideHeading,
-                fontLevel = lyricFontLevel, subLyrics = subLyrics, offsetMs = lyricOffsetMs,
+                fontLevel = lyricFontLevel, subLyrics = subLyrics, hasSubLyrics = hasSubLyrics, offsetMs = lyricOffsetMs,
                 lyricSource = lyricSource, lyricSourceLabel = lyricSourceLabel,
                 lyricActiveSource = lyricActiveSource,
                 lrclibEnabled = lyricLrclib, kugouEnabled = lyricKugou, neteaseEnabled = lyricNetease,
@@ -1936,11 +1968,49 @@ private fun StreamPill(platform: MusicPlatform?, text: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AudioBadgeRow(tags: List<AudioBadgeChip>, modifier: Modifier = Modifier) {
+    if (tags.isEmpty()) return
+    val c = LocalPrismColors.current
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        tags.forEach { chip ->
+            val bg = when (chip.tone) {
+                AudioBadgeTone.SPATIAL -> c.accent.copy(alpha = .16f)
+                AudioBadgeTone.HIRES -> c.accent.copy(alpha = .11f)
+                AudioBadgeTone.NEUTRAL -> c.foreground.copy(alpha = .07f)
+            }
+            val border = when (chip.tone) {
+                AudioBadgeTone.SPATIAL -> c.accent.copy(alpha = .48f)
+                AudioBadgeTone.HIRES -> c.accent.copy(alpha = .32f)
+                AudioBadgeTone.NEUTRAL -> c.muted.copy(alpha = .24f)
+            }
+            val fg = if (chip.tone == AudioBadgeTone.NEUTRAL) c.muted else c.accent
+            Text(
+                chip.label,
+                color = fg,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clip(RoundedCornerShape(50))
+                    .background(bg)
+                    .border(1.dp, border, RoundedCornerShape(50))
+                    .padding(horizontal = 7.dp, vertical = 1.5.dp),
+            )
+        }
+    }
+}
+
 /* stacked = nothing beside the sleeve, so the words sit in a column of their own and centre
    themselves; inline = the words hang under a corner-placed sleeve and stay left-aligned. */
 @Composable
 private fun IdentityText(
     title: String, artistName: String?, stream: String,
+    tags: List<AudioBadgeChip> = emptyList(),
     platform: MusicPlatform?, status: String, stacked: Boolean,
     textAlpha: () -> Float, modifier: Modifier = Modifier,
 ) {
@@ -1960,6 +2030,10 @@ private fun IdentityText(
             }
             Spacer(Modifier.height(16.dp))
             StreamPill(platform, stream)
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(7.dp))
+                AudioBadgeRow(tags)
+            }
             if (status.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))
                 Text(status, color = c.muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1983,6 +2057,10 @@ private fun IdentityText(
                     }
                     StreamPill(platform, stream)
                 }
+            }
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                AudioBadgeRow(tags, Modifier.fillMaxWidth())
             }
         }
     }
@@ -2423,7 +2501,7 @@ internal fun PlaybackCenterHud(
 /* Living-room gallery clock mode: bridges the gap between scrolling lyrics and full screen-off. */
 @Composable
 private fun AmbientGallery(
-    song: Song?, lyrics: List<LyricLine>, active: Int,
+    song: Song?, lyrics: List<LyricLine>, active: Int, subLyrics: Boolean = true,
     clock: State<Long>, duration: Long,
     playing: Boolean, phase: PlaybackPhase,
     level: Int, barVisible: Boolean, motion: Boolean, focus: FocusRequester,
@@ -2667,6 +2745,30 @@ private fun AmbientGallery(
                             }
                         }
                     }
+                    val currentSubLyric = if (subLyrics) {
+                        lyrics.getOrNull(active)?.let { it.translation ?: it.supportingLines.firstOrNull() }.orEmpty()
+                    } else ""
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).height(18.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Crossfade(
+                            targetState = currentSubLyric,
+                            animationSpec = tween(if (motion) 380 else 0, easing = FastOutSlowInEasing),
+                            label = "gallery lyric translation",
+                        ) { trans ->
+                            if (trans.isNotBlank()) {
+                                Text(
+                                    trans,
+                                    color = c.muted.copy(alpha = if (playing) .44f else .28f),
+                                    fontSize = 11.sp,
+                                    letterSpacing = .4.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Right column: framed square artwork with subtle vinyl-halo plinth.
@@ -2813,7 +2915,7 @@ private fun PlayerMenu(
     playMode: PlaybackMode, radioActive: Boolean, radioLoading: Boolean,
     canArtist: Boolean, canAlbum: Boolean,
     hideHeading: Boolean, onHideHeading: (Boolean) -> Unit,
-    fontLevel: String, subLyrics: Boolean, offsetMs: Long, canCalibrate: Boolean,
+    fontLevel: String, subLyrics: Boolean, hasSubLyrics: Boolean = false, offsetMs: Long, canCalibrate: Boolean,
     lyricSource: String, lyricSourceLabel: String, lyricActiveSource: String,
     lrclibEnabled: Boolean, kugouEnabled: Boolean, neteaseEnabled: Boolean,
     lyricStatus: LyricStatus, probes: Map<String, LyricProbe>, onProbe: () -> Unit,
@@ -2916,7 +3018,8 @@ private fun PlayerMenu(
     val level2 = buildList {
         add(MenuEntry("font", "字号", fontLevel, false, RowKind.Step, icon = "fontSize"))
         add(MenuEntry("heading", "隐藏片头信息", "", false, RowKind.Toggle, on = hideHeading, icon = "eyeOff"))
-        add(MenuEntry("sub", "翻译与注音", "", false, RowKind.Toggle, on = subLyrics, icon = "layers"))
+        add(MenuEntry("sub", "翻译与注音", "", false, RowKind.Toggle, on = subLyrics,
+            note = if (hasSubLyrics) "当前曲目含翻译/注音" else "当前词源未提供翻译", icon = "layers"))
         val currentSource = lyricSourceLabel.ifBlank {
             if (lyricSource.isBlank()) "自动" else LyricSources.label(lyricSource)
         }
