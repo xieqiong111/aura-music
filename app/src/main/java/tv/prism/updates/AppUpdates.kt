@@ -85,7 +85,7 @@ internal class AppUpdates(
             if (raw != null) runCatching { parse(JSONObject(raw), source) }.getOrNull()?.let { release ->
                 if ((compareVersions(release.tag, BuildConfig.VERSION_NAME) ?: 0) > 0) {
                     mutable.value = mutable.value.copy(release = release, message = "发现新版本 ${release.tag}", skipped = prefs.getString("skip", "") == release.tag,
-                        ready = File(directory, "PrismAura.apk").takeIf { it.isFile && it.length() == release.size && prefs.getString("ready_digest", "") == release.sha256 })
+                        ready = File(directory, APK_NAME).takeIf { it.isFile && it.length() == release.size && prefs.getString("ready_digest", "") == release.sha256 })
                 }
             }
             return@withLock
@@ -127,18 +127,13 @@ internal class AppUpdates(
         } finally { activeCall = null }
     }
 
-    private fun safeUrl(value: String): String {
-        val url = value.toHttpUrlOrNull() ?: error("更新地址无效")
-        val localPreview = BuildConfig.DEBUG && url.host in setOf("127.0.0.1", "localhost", "10.0.2.2")
-        require((url.isHttps || localPreview) && url.username.isEmpty() && url.password.isEmpty()) { "更新地址必须使用 HTTPS" }
-        return url.toString()
-    }
+    private fun safeUrl(value: String): String = Companion.safeUrl(value)
 
     private suspend fun metadata(url: String): JSONObject = withContext(Dispatchers.IO) {
         val address = safeUrl(url)
         val key = address.hashCode().toString()
         val request = Request.Builder().url(address).header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "PrismAura/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", "AuraMusic/${BuildConfig.VERSION_NAME}")
         prefs.getString("etag_$key", null)?.let { request.header("If-None-Match", it) }
         val call = http.newCall(request.build()); call.timeout().timeout(12, TimeUnit.SECONDS); activeCall = call
         try {
@@ -178,28 +173,8 @@ internal class AppUpdates(
         } finally { activeCall = null }
     }
 
-    internal fun parse(root: JSONObject, source: String): AppRelease {
-        require(!root.optBoolean("draft") && !root.optBoolean("prerelease")) { "当前仅接收正式版" }
-        val tag = root.optString("tag_name")
-        require(tag.length <= 64 && tag.matches(Regex("v?\\d+\\.\\d+\\.\\d+(?:\\+[0-9A-Za-z.-]+)?"))) { "版本标签需为 v主.次.修订号" }
-        val assets = root.optJSONArray("assets") ?: error("Release 没有 APK 附件")
-        val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-            .firstOrNull { it.optString("name") == APK_NAME && it.optString("state", "uploaded") == "uploaded" }
-            ?: error("Release 缺少 $APK_NAME")
-        val digest = apk.optString("digest").removePrefix("sha256:").lowercase()
-        require(digest.matches(Regex("[0-9a-f]{64}"))) { "APK 缺少有效 SHA-256 摘要" }
-        val size = apk.optLong("size")
-        require(size in 1..MAX_APK) { "APK 大小无效或超过 256 MiB" }
-        val download = safeUrl(apk.optString("browser_download_url"))
-        if (source == "GitHub") {
-            val path = download.toHttpUrlOrNull()!!
-            require(path.host == "github.com" && path.encodedPath.startsWith("/$repository/releases/download/")) { "APK 不属于配置的发布仓库" }
-        }
-        val page = root.optString("html_url").takeIf { it.isNotBlank() && it != "null" }
-            ?.let { runCatching { safeUrl(it) }.getOrNull() } ?: releasePage
-        val notes = root.optString("body").takeUnless { it == "null" }.orEmpty().take(16_000)
-        return AppRelease(tag, notes, download, size, digest, page, source)
-    }
+    internal fun parse(root: JSONObject, source: String): AppRelease = parseRelease(root, source, repository, releasePage)
+        // keep parseRelease in companion object so JVM unit tests don't require Android Context stubs
 
     suspend fun download() = mutex.withLock {
         val release = mutable.value.release ?: return@withLock
@@ -228,7 +203,7 @@ internal class AppUpdates(
                 transfer(alternate, part)
             }
             verify(part, release)
-            val ready = File(directory, "PrismAura.apk")
+            val ready = File(directory, APK_NAME)
             check(!ready.exists() || ready.delete()) { "无法替换旧的更新缓存" }
             check(part.renameTo(ready)) { "无法保存安装包" }
             prefs.edit().putString("ready_digest", release.sha256).apply()
@@ -242,7 +217,7 @@ internal class AppUpdates(
     }
 
     private suspend fun transfer(release: AppRelease, file: File) = withContext(Dispatchers.IO) {
-        val call = http.newCall(Request.Builder().url(safeUrl(release.downloadUrl)).header("User-Agent", "PrismAura/${BuildConfig.VERSION_NAME}").build())
+        val call = http.newCall(Request.Builder().url(safeUrl(release.downloadUrl)).header("User-Agent", "AuraMusic/${BuildConfig.VERSION_NAME}").build())
         activeCall = call
         try {
             call.execute().use { response ->
@@ -324,11 +299,46 @@ internal class AppUpdates(
     }
 
     companion object {
-        const val APK_NAME = "PrismAura.apk"
+        const val APK_NAME = "Aura-Music.apk"
         private const val DAY = 24 * 60 * 60 * 1000L
         private const val MAX_METADATA = 256 * 1024L
         private const val MAX_APK = 256 * 1024 * 1024L
         private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+
+        internal fun safeUrl(value: String): String {
+            val url = value.toHttpUrlOrNull() ?: error("更新地址无效")
+            val localPreview = BuildConfig.DEBUG && url.host in setOf("127.0.0.1", "localhost", "10.0.2.2")
+            require((url.isHttps || localPreview) && url.username.isEmpty() && url.password.isEmpty()) { "更新地址必须使用 HTTPS" }
+            return url.toString()
+        }
+
+        internal fun parseRelease(
+            root: JSONObject,
+            source: String,
+            repository: String,
+            fallbackPage: String = "https://github.com/$repository/releases/latest",
+        ): AppRelease {
+            require(!root.optBoolean("draft") && !root.optBoolean("prerelease")) { "当前仅接收正式版" }
+            val tag = root.optString("tag_name")
+            require(tag.length <= 64 && tag.matches(Regex("v?\\d+\\.\\d+\\.\\d+(?:\\+[0-9A-Za-z.-]+)?"))) { "版本标签需为 v主.次.修订号" }
+            val assets = root.optJSONArray("assets") ?: error("Release 没有 APK 附件")
+            val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+                .firstOrNull { it.optString("name") == APK_NAME && it.optString("state", "uploaded") == "uploaded" }
+                ?: error("Release 缺少 $APK_NAME")
+            val digest = apk.optString("digest").removePrefix("sha256:").lowercase()
+            require(digest.matches(Regex("[0-9a-f]{64}"))) { "APK 缺少有效 SHA-256 摘要" }
+            val size = apk.optLong("size")
+            require(size in 1..MAX_APK) { "APK 大小无效或超过 256 MiB" }
+            val download = safeUrl(apk.optString("browser_download_url"))
+            if (source == "GitHub") {
+                val path = download.toHttpUrlOrNull()!!
+                require(path.host == "github.com" && path.encodedPath.startsWith("/$repository/releases/download/")) { "APK 不属于配置的发布仓库" }
+            }
+            val page = root.optString("html_url").takeIf { it.isNotBlank() && it != "null" }
+                ?.let { runCatching { safeUrl(it) }.getOrNull() } ?: fallbackPage
+            val notes = root.optString("body").takeUnless { it == "null" }.orEmpty().take(16_000)
+            return AppRelease(tag, notes, download, size, digest, page, source)
+        }
     }
 }
 

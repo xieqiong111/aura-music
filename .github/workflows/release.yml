@@ -3,6 +3,18 @@ name: Release APK
 on:
   push:
     tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 仅 dry_run=false 时发布的目标版本标签（如 v0.13.0，须与 gradle.properties 一致）
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 仅验证构建、测试与 R8 防护，不要求签名密钥且不发布 Release
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -16,7 +28,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
       UPDATE_MIRROR_BASE: ${{ vars.UPDATE_MIRROR_BASE }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -30,48 +43,73 @@ jobs:
           java-version: '17'
           cache: gradle
       - name: Validate release tag
+        if: env.DRY_RUN != 'true'
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Invalid release tag: $RELEASE_TAG (expected vX.Y.Z)"
+            exit 1
+          }
       - name: Install plugin runtime dependencies
         run: npm ci --prefix tools/plugin-runtime --registry=https://registry.npmjs.org
-      - name: Run plugin runtime Node tests
-        run: node --test tools/plugin-runtime/test/run-plugin.test.js tools/plugin-runtime/test/runtime.test.js
+      - name: Run plugin runtime and DSP standalone tests
+        run: |
+          node --test tools/plugin-runtime/test/run-plugin.test.js tools/plugin-runtime/test/runtime.test.js
+          ./tools/aura-dsp/run.sh
       - name: Install Android SDK components
         run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
-      - name: Restore existing app signing key
-        env:
-          KEYSTORE_BASE64: ${{ secrets.PRISM_KEYSTORE_BASE64 }}
+      - name: Run JVM unit tests and R8 guardrails
         run: |
-          test -n "$KEYSTORE_BASE64"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/prism-signing.jks"
-          chmod 600 "$RUNNER_TEMP/prism-signing.jks"
-      - name: Build signed release
+          ./gradlew --no-daemon \
+            :app:testDebugUnitTest \
+            :app:verifyReleaseGuardrails \
+            :release-smoke:assembleMinified
+          ./tools/aura-dsp/check-media3.sh
+          ./tools/aura/test-fnwire.sh
+      - name: Restore existing app signing key
+        if: env.DRY_RUN != 'true'
         env:
-          PRISM_KEYSTORE_PATH: ${{ runner.temp }}/prism-signing.jks
-          PRISM_KEYSTORE_PASSWORD: ${{ secrets.PRISM_KEYSTORE_PASSWORD }}
-          PRISM_KEY_ALIAS: ${{ secrets.PRISM_KEY_ALIAS }}
-          PRISM_KEY_PASSWORD: ${{ secrets.PRISM_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.AURA_KEYSTORE_BASE64 || secrets.PRISM_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || {
+            echo "Missing AURA_KEYSTORE_BASE64 (or PRISM_KEYSTORE_BASE64) secret"
+            exit 1
+          }
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/aura-signing.jks"
+          chmod 600 "$RUNNER_TEMP/aura-signing.jks"
+      - name: Build signed release
+        if: env.DRY_RUN != 'true'
+        env:
+          AURA_KEYSTORE_PATH: ${{ runner.temp }}/aura-signing.jks
+          AURA_KEYSTORE_PASSWORD: ${{ secrets.AURA_KEYSTORE_PASSWORD || secrets.PRISM_KEYSTORE_PASSWORD }}
+          AURA_KEY_ALIAS: ${{ secrets.AURA_KEY_ALIAS || secrets.PRISM_KEY_ALIAS }}
+          AURA_KEY_PASSWORD: ${{ secrets.AURA_KEY_PASSWORD || secrets.PRISM_KEY_PASSWORD }}
         run: |
           ./gradlew --no-daemon :app:prepareReleaseAssets \
             -PupdateRepository="$GITHUB_REPOSITORY" \
             -PupdateMirrorBase="$UPDATE_MIRROR_BASE"
       - name: Verify APK
+        if: env.DRY_RUN != 'true'
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/prism-badging.txt"
-          if grep -q '^application-debuggable' "$RUNNER_TEMP/prism-badging.txt"; then
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/aura-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/aura-badging.txt"; then
             echo 'Refusing to publish a debuggable APK'
             exit 1
           fi
       - name: Compress release mapping
+        if: env.DRY_RUN != 'true'
         run: gzip -c app/build/outputs/mapping/release/mapping.txt > app/build/release-assets/mapping.txt.gz
       - name: Publish release
+        if: env.DRY_RUN != 'true'
         run: |
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "PrismAura $RELEASE_TAG" --notes-file app/build/release-assets/notes.md
+            --title "Aura Music $RELEASE_TAG" --notes-file app/build/release-assets/notes.md
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            app/build/release-assets/PrismAura.apk app/build/release-assets/latest.json app/build/release-assets/mapping.txt.gz
+            app/build/release-assets/Aura-Music.apk \
+            app/build/release-assets/latest.json \
+            app/build/release-assets/mapping.txt.gz \
+            app/build/release-assets/SHA256SUMS.txt
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
       - name: Remove signing key
         if: always()
-        run: rm -f "$RUNNER_TEMP/prism-signing.jks"
+        run: rm -f "$RUNNER_TEMP/aura-signing.jks" "$RUNNER_TEMP/prism-signing.jks"

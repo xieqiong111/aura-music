@@ -2,7 +2,7 @@ name: Deploy website
 
 on:
   push:
-    branches: [main]
+    branches: [aura/development, main]
     paths:
       - 'site/**'
       - '.github/workflows/pages.yml'

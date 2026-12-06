@@ -9,15 +9,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val updateRepository = providers.gradleProperty("updateRepository").orElse("shellvon/prismaura-tv").get()
+val updateRepository = providers.gradleProperty("updateRepository").orElse("xieqiong111/aura-music").get()
 val updateMirrorBase = providers.gradleProperty("updateMirrorBase").orElse("").get().trimEnd('/')
 require(updateRepository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) { "updateRepository must be owner/repo" }
 fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-val signingPath = providers.environmentVariable("PRISM_KEYSTORE_PATH").orNull
-val signingPassword = providers.environmentVariable("PRISM_KEYSTORE_PASSWORD").orNull
-val signingAlias = providers.environmentVariable("PRISM_KEY_ALIAS").orNull
-val signingKeyPassword = providers.environmentVariable("PRISM_KEY_PASSWORD").orNull
+fun signingEnv(primary: String, fallback: String): String? =
+    providers.environmentVariable(primary).orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable(fallback).orNull?.takeIf { it.isNotBlank() }
+val signingPath = signingEnv("AURA_KEYSTORE_PATH", "PRISM_KEYSTORE_PATH")
+val signingPassword = signingEnv("AURA_KEYSTORE_PASSWORD", "PRISM_KEYSTORE_PASSWORD")
+val signingAlias = signingEnv("AURA_KEY_ALIAS", "PRISM_KEY_ALIAS")
+val signingKeyPassword = signingEnv("AURA_KEY_PASSWORD", "PRISM_KEY_PASSWORD")
 val distributionSigning = listOf(signingPath, signingPassword, signingAlias, signingKeyPassword).all { !it.isNullOrBlank() }
+val updateFeedEnabled = providers.gradleProperty("auraDisableUpdates").orElse("false").get() != "true" &&
+    updateRepository != "shellvon/prismaura-tv"
 
 android {
     namespace = "tv.prism"
@@ -28,7 +33,7 @@ android {
         targetSdk = 34
         versionCode = providers.gradleProperty("appVersionCode").orElse("1").get().toInt()
         versionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
-        buildConfigField("boolean", "AURA_UPDATE_FEED_CONFIGURED", providers.gradleProperty("updateRepository").isPresent.toString())
+        buildConfigField("boolean", "AURA_UPDATE_FEED_CONFIGURED", updateFeedEnabled.toString())
         buildConfigField("String", "UPDATE_REPOSITORY", quoted(updateRepository))
         buildConfigField("String", "UPDATE_MIRROR_BASE", quoted(updateMirrorBase))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -117,7 +122,7 @@ tasks.register("verifyReleaseGuardrails") {
 }
 
 val requireReleaseKey = tasks.register("requireReleaseKey") {
-    doLast { check(distributionSigning) { "Release requires the four signing environment variables pointing to the existing app keystore; reuse its key to support updates. See docs/DEVELOPMENT.md" } }
+    doLast { check(distributionSigning) { "Release requires AURA_KEYSTORE_PATH/PASSWORD/AURA_KEY_ALIAS/PASSWORD (or legacy PRISM_KEYSTORE_*); reuse the existing keystore to support updates. See docs/aura/RELEASE-AND-SYNC.md" } }
 }
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(requireReleaseKey) }
 
@@ -141,28 +146,32 @@ tasks.register("prepareReleaseAssets") {
             .find(changelog)?.groupValues?.get(1)?.trim().orEmpty()
         check(notes.isNotBlank()) { "Write release notes under CHANGELOG.md / Unreleased first" }
         check(updateMirrorBase.isEmpty() || updateMirrorBase.startsWith("https://")) { "Release mirror must use HTTPS" }
-        apk.copyTo(output.resolve("PrismAura.apk"), overwrite = true)
+        val apkName = "Aura-Music.apk"
+        apk.copyTo(output.resolve(apkName), overwrite = true)
         val digest = MessageDigest.getInstance("SHA-256")
         apk.inputStream().use { input ->
             val buffer = ByteArray(32 * 1024)
             while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
         }
         val sha256 = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-        val download = if (updateMirrorBase.isNotEmpty()) "$updateMirrorBase/$tag/PrismAura.apk"
-            else "https://github.com/$updateRepository/releases/download/$tag/PrismAura.apk"
+        val download = if (updateMirrorBase.isNotEmpty()) "$updateMirrorBase/$tag/$apkName"
+            else "https://github.com/$updateRepository/releases/download/$tag/$apkName"
         val manifest = linkedMapOf(
             "tag_name" to tag, "draft" to false, "prerelease" to false,
             "html_url" to "https://github.com/$updateRepository/releases/tag/$tag", "body" to notes,
-            "assets" to listOf(mapOf("name" to "PrismAura.apk", "state" to "uploaded", "size" to apk.length(),
+            "assets" to listOf(mapOf("name" to apkName, "state" to "uploaded", "size" to apk.length(),
                 "digest" to "sha256:$sha256", "browser_download_url" to download)),
         )
         output.resolve("latest.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(manifest)) + "\n")
         output.resolve("notes.md").writeText(notes + "\n")
+        output.resolve("SHA256SUMS.txt").writeText("$sha256  $apkName\n")
     }
 }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     implementation("org.yaml:snakeyaml:2.5")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.activity:activity-compose:1.9.2")

@@ -34,6 +34,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -472,7 +473,7 @@ class PlaybackService : MediaSessionService() {
                     else if(player.isCurrentMediaItemSeekable && a>=0 && b>=a && b-a>=300 && b<=player.duration) {
                         abA=a; abB=b; abId=player.currentMediaItem?.mediaId; true
                     } else false
-                return Futures.immediateFuture(SessionResult(if(good) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_BAD_VALUE))
+                return Futures.immediateFuture(SessionResult(if(good) SessionResult.RESULT_SUCCESS else SessionError.ERROR_BAD_VALUE))
             }
             val previous = engine.config
             val targetKey = profileKey()
@@ -487,7 +488,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 auraHandler.post {
                     if (auraClosed || expectedRevision != revision || profileKey() != targetKey) {
-                        future.set(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE)); return@post
+                        future.set(SessionResult(SessionError.ERROR_INVALID_STATE)); return@post
                     }
                     val outcome = parsed.mapCatching { (next, ir) ->
                         applyConfig(next, ir)
@@ -495,7 +496,7 @@ class PlaybackService : MediaSessionService() {
                         revision++
                         SessionResult(SessionResult.RESULT_SUCCESS)
                     }
-                    future.set(outcome.getOrElse { SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE, Bundle().apply {
+                    future.set(outcome.getOrElse { SessionResult(SessionError.ERROR_BAD_VALUE, Bundle().apply {
                         putString("error", "参数无效、文件不可用或当前路由不兼容；请检查设置。")
                     }) })
                 }
@@ -557,7 +558,7 @@ class PlaybackService : MediaSessionService() {
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
                 if (customCommand.customAction==AuraCommands.snapshot.customAction || customCommand.customAction==AuraCommands.configure.customAction) {
-                    if (controller.uid!=applicationInfo.uid) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                    if (controller.uid!=applicationInfo.uid) return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
                     if (customCommand.customAction==AuraCommands.snapshot.customAction)
                         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, engine.snapshot(player,args.getBoolean("spectrumRequested",false)).apply {
                             putLong("abA",abA); putLong("abB",abB); putLong("positionMs",player.currentPosition)

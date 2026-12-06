@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [aura/development, main]
   pull_request:
-    branches: [main]
+    branches: [aura/development, main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,14 +35,43 @@ jobs:
       - name: Run plugin runtime Node tests
         run: node --test tools/plugin-runtime/test/run-plugin.test.js tools/plugin-runtime/test/runtime.test.js
 
+      - name: Run Aura DSP standalone self-test
+        run: ./tools/aura-dsp/run.sh
+
       - name: Install Android SDK components
         run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
 
-      - name: Lint, Debug APK/Test APK, and Release/R8 Guardrails
+      - name: Unit Tests, Lint, Debug APK/Test APK, and Release/R8 Guardrails
         run: |
           ./gradlew --no-daemon \
+            :app:testDebugUnitTest \
             :app:lintDebug \
             :app:assembleDebug \
             :app:assembleDebugAndroidTest \
             :app:verifyReleaseGuardrails \
             :release-smoke:assembleMinified
+
+      - name: Run Media3 AudioProcessor and FnWire host vectors
+        run: |
+          ./tools/aura-dsp/check-media3.sh
+          ./tools/aura/test-fnwire.sh
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload CI APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-music-ci-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/minified/app-minified.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            release-smoke/build/outputs/apk/minified/release-smoke-minified.apk
+          retention-days: 14

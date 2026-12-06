@@ -1184,8 +1184,8 @@ class CoreTest {
         val metadataUrl = "$mirror/latest.json"
         val prefs = storage.getSharedPreferences("app_updates_${repository.hashCode()}_${mirror.hashCode()}", Context.MODE_PRIVATE)
         val manifest = JSONObject().put("tag_name", "v9999.0.0").put("assets", JSONArray().put(
-            JSONObject().put("name", "PrismAura.apk").put("size", 32).put("digest", "sha256:${"0".repeat(64)}")
-                .put("browser_download_url", server.url("/PrismAura.apk").toString()),
+            JSONObject().put("name", AppUpdates.APK_NAME).put("size", 32).put("digest", "sha256:${"0".repeat(64)}")
+                .put("browser_download_url", server.url("/${AppUpdates.APK_NAME}").toString()),
         ))
         prefs.edit().putLong("attempt", System.currentTimeMillis()).putString("last_url", metadataUrl)
             .putString("body_${metadataUrl.hashCode()}", manifest.toString()).apply()

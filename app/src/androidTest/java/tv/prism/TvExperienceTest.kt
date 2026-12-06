@@ -2890,7 +2890,7 @@ class TvExperienceTest {
             release = tv.prism.updates.AppRelease(
                 tag = "v0.11.0",
                 notes = sampleNotes,
-                downloadUrl = "https://example.test/PrismAura.apk",
+                downloadUrl = "https://example.test/${tv.prism.updates.AppUpdates.APK_NAME}",
                 size = 18L * 1024 * 1024,
                 sha256 = "0".repeat(64),
                 pageUrl = "https://example.test/releases/latest",
