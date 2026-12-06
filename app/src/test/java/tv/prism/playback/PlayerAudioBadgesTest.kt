@@ -39,7 +39,7 @@ class PlayerAudioBadgesTest {
         )
         assertEquals("E-AC-3 JOC", badges.primary)
         assertEquals("Dolby Atmos", badges.dolbyCoverBadge)
-        assertEquals(listOf("768 kbps", "5.1", "eARC 直通"), badges.tags.map { it.label })
+        assertEquals(listOf("768 kbps", "5.1", "源码直通"), badges.tags.map { it.label })
         assertTrue(badges.tags.all { it.tone == AudioBadgeTone.NEUTRAL })
     }
 
@@ -133,7 +133,7 @@ class PlayerAudioBadgesTest {
     }
 
     @Test
-    fun `passthrough output shows eARC直通 without Float32 DSP and Dolby MAT sets cover emblem`() {
+    fun `passthrough output shows direct bitstream without eARC prefix or Float32 DSP and Dolby MAT sets cover emblem`() {
         val dtsHd = Format.Builder()
             .setSampleMimeType("audio/vnd.dts.hd;profile=ma")
             .setSampleRate(48000)
@@ -152,8 +152,8 @@ class PlayerAudioBadgesTest {
         )
         assertEquals("DTS-HD MA", badges.primary)
         assertNull(badges.dolbyCoverBadge)
-        assertEquals(listOf("3600 kbps", "7.1", "eARC 直通"), badges.tags.map { it.label })
-        assertFalse(badges.tags.any { it.label == "Float32 DSP" })
+        assertEquals(listOf("3600 kbps", "7.1", "源码直通"), badges.tags.map { it.label })
+        assertFalse(badges.tags.any { it.label == "Float32 DSP" || it.label.contains("eARC") })
 
         val dolbyMatBadges = buildPlayerAudioBadges(
             facts = AudioStreamFacts(sampleMime = MimeTypes.AUDIO_RAW, sampleRateHz = 48000, channelCount = 8, pcmEncoding = C.ENCODING_PCM_24BIT),
@@ -164,7 +164,19 @@ class PlayerAudioBadgesTest {
             ),
         )
         assertEquals("Dolby Atmos", dolbyMatBadges.dolbyCoverBadge)
-        assertEquals(listOf("7.1", "eARC 直通"), dolbyMatBadges.tags.map { it.label })
+        assertEquals(listOf("7.1", "源码直通"), dolbyMatBadges.tags.map { it.label })
+
+        val pcmBadges = buildPlayerAudioBadges(
+            facts = AudioStreamFacts(sampleMime = MimeTypes.AUDIO_FLAC, sampleRateHz = 48000, channelCount = 2, pcmEncoding = C.ENCODING_PCM_24BIT),
+            runtime = AuraBadgeRuntime(
+                mode = "PURE",
+                routeLabel = "HDMI eARC",
+                outputEncoding = C.ENCODING_PCM_24BIT,
+                outputPassthrough = false,
+            ),
+        )
+        assertEquals(listOf("2.0", "PCM 输出"), pcmBadges.tags.map { it.label })
+        assertFalse(pcmBadges.tags.any { it.label.contains("eARC") || it.label.contains("HDMI") })
     }
 
     @Test

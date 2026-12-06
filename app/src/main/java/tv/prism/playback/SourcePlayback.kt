@@ -289,17 +289,12 @@ internal fun buildPlayerAudioBadges(
         effectiveChannels > 2 -> addChip("${effectiveChannels}声道")
     }
 
-    // 3. 输出方式 (single combined output / route label)
+    // 3. 输出方式（仅展示实际输出模式，不拼接 eARC/HDMI 端口名）
     val outputBadge = when {
-        runtime.outputPassthrough && effectiveRoute == "HDMI eARC" -> "eARC 直通"
-        runtime.outputPassthrough && effectiveRoute == "HDMI ARC" -> "ARC 直通"
         runtime.outputPassthrough -> "源码直通"
         effectiveMode == "DSP" && effectiveDspFloat -> "Float32 DSP"
         runtime.outputOffload -> "Offload"
-        effectiveRoute == "HDMI eARC" -> "HDMI eARC"
-        effectiveRoute == "HDMI ARC" -> "HDMI ARC"
-        effectiveRoute == "HDMI" -> "HDMI"
-        effectiveRoute == "USB 音频" -> "USB 音频"
+        runtime.outputEncoding > 0 -> "PCM 输出"
         else -> ""
     }
     if (outputBadge.isNotBlank()) addChip(outputBadge)
