@@ -111,6 +111,15 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         player.addAnalyticsListener(object:AnalyticsListener {
             override fun onAudioDecoderInitialized(e:AnalyticsListener.EventTime,name:String,ts:Long,ms:Long) { decoder=name }
             override fun onAudioDecoderReleased(e:AnalyticsListener.EventTime,name:String) { if(decoder==name) decoder=null }
+            override fun onAudioTrackInitialized(e:AnalyticsListener.EventTime,audioTrackConfig:AudioSink.AudioTrackConfig) { output=audioTrackConfig }
+            override fun onAudioTrackReleased(e:AnalyticsListener.EventTime,audioTrackConfig:AudioSink.AudioTrackConfig) {
+                if (output == audioTrackConfig) {
+                    output = null
+                    sinkInput = null
+                    dspOutputFormat = null
+                    dspFloatActive = false
+                }
+            }
         })
         player.addListener(object:Player.Listener {
             override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
@@ -148,6 +157,9 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     private fun audioFormats(t:Tracks):List<Format> = t.groups.filter { it.type==C.TRACK_TYPE_AUDIO && it.isSelected }
         .flatMap { g -> (0 until g.length).filter { g.isTrackSelected(it) }.map { g.getTrackFormat(it) } }
     fun routed():AudioDeviceInfo?=runCatching { track.get()?.takeIf { it.state==AudioTrack.STATE_INITIALIZED && it.playState==AudioTrack.PLAYSTATE_PLAYING }?.routedDevice }.getOrNull()
+        ?: runCatching {
+            if (Build.VERSION.SDK_INT >= 28) track.get()?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }?.routedDevice else null
+        }.getOrNull()
     fun profileKey(d:AudioDeviceInfo):String {
         val addr=if(Build.VERSION.SDK_INT>=28) runCatching { d.address }.getOrNull().orEmpty() else ""
         // Hash local identity: no MAC, serial number, host or personal device name leaves this process.
@@ -159,6 +171,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         val cfg=if(currentTrack!=null) output else null
         val routed=routed(); val input=sinkInput?.takeIf { source!=null && cfg!=null }
         val decl=if(source!=null && routed!=null) runCatching { AudioCapabilities.getCapabilities(context,attrs,routed).isPassthroughPlaybackSupported(source,attrs) }.getOrNull() else null
+        val capReport = AudioRouteCapabilities.inspect(context, attrs.audioAttributesV21.audioAttributes, routed)
         val name=decoder
         if (classifiedName!=name) {
             classifiedName=name
@@ -177,32 +190,59 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         val g=SignalFacts.gain(tags,config.replay)
         val outEncoding=cfg?.encoding ?: C.ENCODING_INVALID
         val path=SignalFacts.trackPath(cfg!=null,Util.isEncodingLinearPcm(outEncoding),outEncoding==AudioFormat.ENCODING_IEC61937,cfg?.offload==true,encoding(outEncoding))
-        val txt=buildString {
-            appendLine("音源  ·  "+if(isFn) "飞牛原始接口请求；服务端是否转码：未证实" else "当前音源；原始／转码：未知")
-            appendLine("容器：${source?.containerMimeType ?: "未知"}   音频编码：${source?.sampleMimeType ?: "未知"}")
-            appendLine("源轨：${hz(source?.sampleRate)} / ${ch(source?.channelCount)} / ${bps(source?.averageBitrate)} / ${sourceBits(source)}")
-            if(isFn) appendLine("曲库登记（非输出）：${libraryField("size","B")} / ${libraryField("bitDepth","bit")} / ${libraryField("sampleRate","Hz")} / ${libraryField("channel","声道")}")
-            appendLine("对象标记：${SignalFacts.objectMetadata(source?.sampleMimeType,source?.codecs)}")
-            appendLine("实际解码器：${name ?: "未知 / 可能未经过解码器"} · ${if(name!=null) codecType else "未知"}")
-            appendLine("进入音频输出前的 PCM：${if(raw==null) "未知或未产生 PCM" else "${encoding(raw.pcmEncoding)} / ${hz(raw.sampleRate)} / ${ch(raw.channelCount)}"}")
-            appendLine("模式：${config.mode.name} · 应用 DSP：${if(dsp==null) "旁路" else if(config.eqBypass) "PCM 处理；EQ 和前级旁路" else "PCM 处理；${config.preset().bands.count { it.enabled }} 个有效 EQ 滤波器"}")
-            val req=(config.mode==AuraMode.DSP && config.replay!="OFF")
-            appendLine("ReplayGain：${if(!req) "关闭" else if(g.present) "${config.replay} 标签 ${g.db} dB；非扫描结果" else "${config.replay} 标签未提供；不施加增益"}")
-            if(meters!=null && meters.sampleRate>0) appendLine("实际 DSP 处理：${encoding(meters.pcmEncoding)} → ${encoding(meters.outputPcmEncoding)} / ${hz(meters.sampleRate)} / ${ch(meters.channels)}")
-            if(meters!=null) appendLine("前级：${if(config.eqBypass) 0.0 else config.preset().preampDb} dB · FIR：${if(meters.firActive) "运行" else if(config.fir.isEmpty()) "关闭" else meters.firReason.ifBlank { "等待 PCM" }} · 峰值/RMS：${"%.3f / %.3f".format(Locale.ROOT,meters.peak,meters.rms)} · 削波计数：${meters.clippedSamples}")
-            appendLine("应用 AudioTrack：$path · ${hz(cfg?.sampleRate)} / ${if(mask==0) "未知声道" else ch(Integer.bitCount(mask))}")
-            appendLine("AudioTrack 实际路由：${routeName(routed)}；此轨直通能力：${when(decl){true->"系统声明可用";false->"系统未声明可用";else->"未知"}}")
-            appendLine("应用采样率变化：${if(raw==null||cfg==null||raw.sampleRate<=0) "未知" else if(raw.sampleRate==cfg.sampleRate) "未观察到" else "是"}")
-            publicError?.let { appendLine("播放错误：$it") }
-            append("设备最终位深/采样率、厂商音效及功放对象呈现：未知；不能据此认定 bit-perfect。")
+        val req=(config.mode==AuraMode.DSP && config.replay!="OFF")
+        val dspPrecisionNote = when {
+            dsp == null -> ""
+            dspOutputFormat?.pcmEncoding == C.ENCODING_PCM_FLOAT -> "DSP 输出 Float32"
+            dspOutputFormat?.pcmEncoding == C.ENCODING_PCM_16BIT -> "DSP 输出 PCM 16-bit（设备/Sink 回退）"
+            else -> ""
         }
+        val inputSummary = buildString {
+            when {
+                raw != null -> append("${encoding(raw.pcmEncoding)} / ${hz(raw.sampleRate)} / ${ch(raw.channelCount)}")
+                input != null -> append("非 PCM（${input.sampleMimeType ?: encoding(outEncoding)}）")
+                else -> append("未知或未产生 PCM")
+            }
+            if (dspPrecisionNote.isNotEmpty()) append(" · $dspPrecisionNote")
+        }
+        val reportInput = SignalFacts.FourLayerInput().apply {
+            sourceOriginNote = if (isFn) "飞牛原始接口请求；服务端是否转码：未证实" else "当前音源；原始／转码：未知"
+            containerMime = source?.containerMimeType ?: "未知"
+            sampleMime = source?.sampleMimeType ?: "未知"
+            codec = source?.codecs ?: ""
+            sourceSpecSummary = "${hz(source?.sampleRate)} / ${ch(source?.channelCount)} / ${bps(source?.averageBitrate)} / ${sourceBits(source)}"
+            catalogSummary = if (isFn) "${libraryField("size","B")} / ${libraryField("bitDepth","bit")} / ${libraryField("sampleRate","Hz")} / ${libraryField("channel","声道")}" else ""
+            decoderName = name.orEmpty()
+            decoderType = if (name != null) codecType else "未知"
+            sinkInputSummary = inputSummary
+            modeName = config.mode.name
+            dspSummary = if (dsp == null) "旁路" else if (config.eqBypass) "PCM 处理（${dspPrecisionNote.ifBlank { "Float32" }}）；EQ 和前级旁路" else "PCM 处理（${dspPrecisionNote.ifBlank { "Float32" }}）；${config.preset().bands.count { it.enabled }} 个有效 EQ 滤波器"
+            replayGainSummary = if (!req) "关闭" else if (g.present) "${config.replay} 标签 ${g.db} dB；非扫描结果" else "${config.replay} 标签未提供；不施加增益"
+            dspMetersSummary = if (meters != null) {
+                val base = if (meters.sampleRate > 0) {
+                    "实际 DSP 处理：${encoding(meters.pcmEncoding)} → ${encoding(meters.outputPcmEncoding)} / ${hz(meters.sampleRate)} / ${ch(meters.channels)}\n"
+                } else ""
+                base + "前级：${if (config.eqBypass) 0.0 else config.preset().preampDb} dB · FIR：${if (meters.firActive) "运行" else if (config.fir.isEmpty()) "关闭" else meters.firReason.ifBlank { "等待 PCM" }} · 峰值/RMS：${"%.3f / %.3f".format(Locale.ROOT, meters.peak, meters.rms)} · 削波计数：${meters.clippedSamples}"
+            } else ""
+            audioTrackSummary = "$path · ${hz(cfg?.sampleRate)} / ${if (mask == 0) "未知声道" else ch(Integer.bitCount(mask))}"
+            sampleRateChangeSummary = if (raw == null || cfg == null || raw.sampleRate <= 0) "未知" else if (raw.sampleRate == cfg.sampleRate) "未观察到" else "是（${raw.sampleRate} → ${cfg.sampleRate} Hz）"
+            routeLabel = routeName(routed)
+            trackPassthroughSummary = when (decl) { true -> "系统声明可用"; false -> "系统未声明可用"; else -> "未知" }
+            routeCapabilitiesSummary = capReport.formatSummary()
+            this.publicError = this@AuraSignalEngine.publicError.orEmpty()
+        }
+        val txt = SignalFacts.formatFourLayerReport(reportInput)
+        val liveMeters = if (p.isPlaying && cfg != null && meters != null && meters.sampleRate > 0) meters else null
         return Bundle().apply {
             putString("text",txt); putString("mode",config.mode.name); putString("presetApo",config.preset().toApo())
             putString("replayMode",config.replay); putString("routeLabel",routeName(routed)); putInt("dspRate",meters?.sampleRate ?: 0)
             putInt("dspChannels",meters?.channels ?: 0)
-            val live = p.isPlaying && cfg!=null && meters!=null && meters.sampleRate>0
-            if(live && meters!=null) { putDouble("dspPeak",meters.peak); putDouble("dspRms",meters.rms) }
-            putDoubleArray("spectrumDb",if (live && wantSpectrum) dsp?.spectrumDb(32) ?: DoubleArray(0) else DoubleArray(0)); putBoolean("eqBypass",config.eqBypass); putString("effectsJson",config.effectsJson); putString("firSha256",config.fir); putDouble("firGainDb",config.firGain); putInt("firTrimFrames",config.firTrim)
+            putString("routeCapabilities", capReport.formatSummary())
+            putString("dspInputEncoding", if (meters != null && meters.sampleRate > 0) encoding(meters.pcmEncoding) else "")
+            putString("dspOutputEncoding", if (meters != null && meters.sampleRate > 0) encoding(meters.outputPcmEncoding) else "")
+            putBoolean("dspFloatActive", dspFloatActive)
+            if(liveMeters != null) { putDouble("dspPeak",liveMeters.peak); putDouble("dspRms",liveMeters.rms) }
+            putDoubleArray("spectrumDb",if (liveMeters != null && wantSpectrum) dsp?.spectrumDb(32) ?: DoubleArray(0) else DoubleArray(0)); putBoolean("eqBypass",config.eqBypass); putString("effectsJson",config.effectsJson); putString("firSha256",config.fir); putDouble("firGainDb",config.firGain); putInt("firTrimFrames",config.firTrim)
         }
     }
     companion object {
@@ -213,13 +253,18 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         private fun sourceBits(f:Format?)=if(f?.sampleMimeType==MimeTypes.AUDIO_RAW && f.pcmEncoding>0) encoding(f.pcmEncoding) else "未知源位深"
         private fun encoding(i:Int)=when(i) {
             C.ENCODING_PCM_8BIT -> "PCM 8-bit"; C.ENCODING_PCM_16BIT -> "PCM 16-bit"
-            C.ENCODING_PCM_24BIT -> "PCM 24-bit"; C.ENCODING_PCM_32BIT -> "PCM 32-bit"; C.ENCODING_PCM_FLOAT -> "PCM float"
+            C.ENCODING_PCM_16BIT_BIG_ENDIAN -> "PCM 16-bit BE"
+            C.ENCODING_PCM_24BIT -> "PCM 24-bit"; C.ENCODING_PCM_24BIT_BIG_ENDIAN -> "PCM 24-bit BE"
+            C.ENCODING_PCM_32BIT -> "PCM 32-bit"; C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "PCM 32-bit BE"
+            C.ENCODING_PCM_FLOAT -> "PCM float"; C.ENCODING_PCM_FLOAT_BIG_ENDIAN -> "PCM float BE"
             C.ENCODING_AC3 -> "AC-3"; C.ENCODING_E_AC3 -> "E-AC-3"; C.ENCODING_E_AC3_JOC -> "E-AC-3 JOC"
             C.ENCODING_DTS -> "DTS"; C.ENCODING_DTS_HD -> "DTS-HD"; C.ENCODING_DOLBY_TRUEHD -> "TrueHD"; C.ENCODING_AC4 -> "AC-4"
+            AudioRouteCapabilities.ENC_DOLBY_MAT -> "Dolby MAT"
+            AudioRouteCapabilities.ENC_DTS_HD_MA -> "DTS-HD MA"
+            AudioRouteCapabilities.ENC_DTS_UHD_P1 -> "DTS-UHD P1"
+            AudioRouteCapabilities.ENC_DTS_UHD_P2 -> "DTS-UHD P2"
             C.ENCODING_INVALID -> "未知"; else -> "编码 $i"
         }
-        private fun routeName(d:AudioDeviceInfo?)=when(d?.type){
-            null->"未知（未播放或系统未报告）";AudioDeviceInfo.TYPE_BUILTIN_SPEAKER->"内置扬声器";AudioDeviceInfo.TYPE_HDMI->"HDMI";AudioDeviceInfo.TYPE_HDMI_ARC->"HDMI ARC";AudioDeviceInfo.TYPE_HDMI_EARC->"HDMI eARC";AudioDeviceInfo.TYPE_USB_DEVICE,AudioDeviceInfo.TYPE_USB_HEADSET,AudioDeviceInfo.TYPE_USB_ACCESSORY->"USB 音频";AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,AudioDeviceInfo.TYPE_BLE_HEADSET,AudioDeviceInfo.TYPE_BLE_SPEAKER->"蓝牙音频";AudioDeviceInfo.TYPE_WIRED_HEADSET,AudioDeviceInfo.TYPE_WIRED_HEADPHONES->"有线耳机";else->"系统输出类型 ${d.type}"
-        }
+        private fun routeName(d:AudioDeviceInfo?) = AudioRouteCapabilities.routeTypeLabel(d?.type)
     }
 }

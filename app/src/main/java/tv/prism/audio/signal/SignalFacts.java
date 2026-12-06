@@ -22,6 +22,69 @@ public final class SignalFacts {
         if (offload) return "压缩音频 Offload · " + label + "（不等同 HDMI 直通）";
         return "压缩音频 · " + label + "（应用端；功放接收未验证）";
     }
+    public static final class FourLayerInput {
+        public String sourceOriginNote = "";
+        public String containerMime = "未知";
+        public String sampleMime = "未知";
+        public String codec = "";
+        public String sourceSpecSummary = "未知";
+        public String catalogSummary = "";
+        public String decoderName = "";
+        public String decoderType = "未知";
+        public String sinkInputSummary = "未知或未产生 PCM";
+        public String modeName = "";
+        public String dspSummary = "旁路";
+        public String replayGainSummary = "关闭";
+        public String dspMetersSummary = "";
+        public String audioTrackSummary = "未知（尚无有效 AudioTrack）";
+        public String sampleRateChangeSummary = "未知";
+        public String routeLabel = "未知";
+        public String trackPassthroughSummary = "未知";
+        public String routeCapabilitiesSummary = "";
+        public String publicError = "";
+    }
+
+    public static String formatFourLayerReport(FourLayerInput in) {
+        if (in == null) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append("【1. 源格式】").append('\n');
+        sb.append("音源：").append(in.sourceOriginNote).append('\n');
+        sb.append("容器：").append(in.containerMime).append("   音频编码：").append(in.sampleMime).append('\n');
+        sb.append("源轨：").append(in.sourceSpecSummary).append('\n');
+        if (in.catalogSummary != null && !in.catalogSummary.isEmpty()) {
+            sb.append("曲库登记（非输出）：").append(in.catalogSummary).append('\n');
+        }
+        sb.append("对象标记：").append(objectMetadata(in.sampleMime, in.codec)).append('\n');
+
+        sb.append("【2. 解码格式】").append('\n');
+        String decLabel = (in.decoderName != null && !in.decoderName.isEmpty())
+            ? in.decoderName + " · " + in.decoderType
+            : "未知 / 可能未经过解码器（直通路径）";
+        sb.append("实际解码器：").append(decLabel).append('\n');
+        sb.append("进入音频输出前：").append(in.sinkInputSummary).append('\n');
+
+        sb.append("【3. 应用输出】").append('\n');
+        sb.append("模式：").append(in.modeName).append(" · 应用 DSP：").append(in.dspSummary).append('\n');
+        sb.append("ReplayGain：").append(in.replayGainSummary).append('\n');
+        if (in.dspMetersSummary != null && !in.dspMetersSummary.isEmpty()) {
+            sb.append(in.dspMetersSummary).append('\n');
+        }
+        sb.append("应用 AudioTrack：").append(in.audioTrackSummary).append('\n');
+        sb.append("应用采样率变化：").append(in.sampleRateChangeSummary).append('\n');
+        sb.append("AudioTrack 实际路由：").append(in.routeLabel)
+            .append("；此轨直通能力：").append(in.trackPassthroughSummary).append('\n');
+        if (in.routeCapabilitiesSummary != null && !in.routeCapabilitiesSummary.isEmpty()) {
+            sb.append("设备能力矩阵：").append(in.routeCapabilitiesSummary).append('\n');
+        }
+        if (in.publicError != null && !in.publicError.isEmpty()) {
+            sb.append("播放错误：").append(in.publicError).append('\n');
+        }
+
+        sb.append("【4. 终端实际输入】").append('\n');
+        sb.append("未知（Android 应用层无法读取功放/回音壁/电视音频 DSP 实际输入；电视厂商音效、eARC 协商后的最终位深/采样率及 Atmos/DTS:X 对象呈现需以功放或电视面板显示为准，不能据此认定 bit-perfect）。");
+        return sb.toString();
+    }
+
     public static final class Gain {
         public final double db, peak;
         public final boolean present;

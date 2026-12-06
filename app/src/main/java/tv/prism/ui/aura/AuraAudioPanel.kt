@@ -175,7 +175,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                     SettingsCard("Audio Signal Path","约每秒刷新") {
                         snap?.let{ SpectrumReadout(it) }
                         if(data.isBlank()) Hint("当前没有可核实的链路信息。")
-                        else data.lineSequence().filter { it.isNotBlank() }.take(80).forEach { line ->
+                        else data.lineSequence().filter { it.isNotBlank() }.take(120).forEach { line ->
                             Text(line,color=LocalPrismColors.current.foreground,fontSize=14.sp,lineHeight=21.sp,
                                 modifier=Modifier.fillMaxWidth().keepFocusVisible().rowFocus().focusable().padding(horizontal=12.dp,vertical=2.dp))
                         }

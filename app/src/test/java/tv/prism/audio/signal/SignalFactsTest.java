@@ -26,4 +26,36 @@ public final class SignalFactsTest {
         assertFalse(SignalFacts.gain(Map.of("REPLAYGAIN_TRACK_GAIN","NaN"),"TRACK").present);
         assertFalse(SignalFacts.gain(t,"OFF").present);
     }
+
+    @Test public void fourLayerReportStrictlySeparatesSourceDecoderAppOutputAndEndpoint() {
+        SignalFacts.FourLayerInput input = new SignalFacts.FourLayerInput();
+        input.sourceOriginNote = "飞牛原始接口请求；服务端是否转码：未证实";
+        input.containerMime = "audio/flac";
+        input.sampleMime = "audio/flac";
+        input.sourceSpecSummary = "96000 Hz / 2 声道 / 2800 kbps / 未知源位深";
+        input.catalogSummary = "50000000 B / 24 bit / 96000 Hz / 2 声道";
+        input.decoderName = "c2.android.flac.decoder";
+        input.decoderType = "系统软件";
+        input.sinkInputSummary = "PCM 24-bit / 96000 Hz / 2 声道 · DSP 输出 Float32";
+        input.modeName = "DSP";
+        input.dspSummary = "PCM 处理（DSP 输出 Float32）；3 个有效 EQ 滤波器";
+        input.audioTrackSummary = "PCM · PCM float · 96000 Hz / 2 声道";
+        input.sampleRateChangeSummary = "未观察到";
+        input.routeLabel = "HDMI eARC";
+        input.trackPassthroughSummary = "系统未声明可用";
+        input.routeCapabilitiesSummary = "HDMI eARC（API33+ DirectProfiles）：Dolby TrueHD；多声道/PCM 声明最高 8 声道";
+
+        String report = SignalFacts.formatFourLayerReport(input);
+        int i1 = report.indexOf("【1. 源格式】");
+        int i2 = report.indexOf("【2. 解码格式】");
+        int i3 = report.indexOf("【3. 应用输出】");
+        int i4 = report.indexOf("【4. 终端实际输入】");
+        assertTrue(i1 >= 0 && i2 > i1 && i3 > i2 && i4 > i3);
+        assertTrue(report.contains("曲库登记（非输出）"));
+        assertTrue(report.contains("c2.android.flac.decoder"));
+        assertTrue(report.contains("DSP 输出 Float32"));
+        assertTrue(report.contains("HDMI eARC"));
+        assertTrue(report.contains("未知（Android 应用层无法读取功放/回音壁/电视音频 DSP 实际输入"));
+        assertTrue(report.contains("不能据此认定 bit-perfect"));
+    }
 }

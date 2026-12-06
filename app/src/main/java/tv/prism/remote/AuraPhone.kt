@@ -76,10 +76,12 @@ internal class AuraPhone(
         if(r.resultCode!=SessionResult.RESULT_SUCCESS) return fail("播放服务不支持或已断开")
         val e=r.extras
         // Never return arbitrary Bundle values from a process across the LAN.
-        return ok().put("text",e.getString("text").orEmpty().take(5000))
+        return ok().put("text",e.getString("text").orEmpty().take(8000))
             .put("mode",e.getString("mode").orEmpty().take(16))
             .put("replayMode",e.getString("replayMode").orEmpty().take(16))
             .put("rate",e.getInt("dspRate")).put("volume",((player()?.volume?:0f)*100).toInt())
+            .put("routeCapabilities", e.getString("routeCapabilities").orEmpty().take(1000))
+            .put("dspFloatActive", e.getBoolean("dspFloatActive"))
             .put("presetApo",e.getString("presetApo").orEmpty().take(20000)).toString()
     }
     private suspend fun configure(b:JSONObject):String {
