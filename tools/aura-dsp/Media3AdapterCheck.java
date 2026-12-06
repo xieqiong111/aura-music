@@ -29,5 +29,37 @@ public final class Media3AdapterCheck {
         boolean rejected=false;try{p.configure(new AudioProcessor.AudioFormat(48000,2,C.ENCODING_AC3));}catch(AudioProcessor.UnhandledAudioFormatException exception){rejected=true;}
         ck(rejected,"encoded AC-3 must not enter PCM DSP");p.queueEndOfStream();ck(p.isEnded(),"EOS");p.reset();ck(p.meters().sampleRate==0,"stale meters");
         System.out.println("PASS encoded input rejected, EOS and reset; no simulated hardware claims.");
+
+        AuraAudioProcessor hiRes=new AuraAudioProcessor(true);
+        AudioProcessor.AudioFormat out24=hiRes.configure(new AudioProcessor.AudioFormat(96000,2,C.ENCODING_PCM_24BIT));
+        ck(out24.encoding==C.ENCODING_PCM_FLOAT,"24-bit input must upgrade to Float32 output");
+        hiRes.flush();
+        int[] samples24={1,-1,257,-257,0x123456,-0x123456};
+        ByteBuffer b24=buf(samples24.length*3);
+        for(int v:samples24){
+            b24.put((byte)(v&0xFF));b24.put((byte)((v>>8)&0xFF));b24.put((byte)((v>>16)&0xFF));
+        }
+        b24.flip();
+        hiRes.queueInput(b24);
+        ByteBuffer f24=hiRes.getOutput();
+        ck(f24.remaining()==samples24.length*4,"3-byte 24-bit input must produce 4-byte float output");
+        for(int v:samples24){
+            float got=f24.getFloat();
+            double expected=v/8388608.0;
+            near(got,expected,1e-7,"24-bit LSB lost in Float32 path for "+v);
+        }
+        ck(hiRes.meters().pcmEncoding==C.ENCODING_PCM_24BIT && hiRes.meters().outputPcmEncoding==C.ENCODING_PCM_FLOAT,"24-bit -> Float32 meters mismatch");
+        System.out.println("PASS 24-bit LE -> Float32 output preserves LSB (< 1e-7) without 16-bit truncation");
+
+        AudioProcessor.AudioFormat out24Be=hiRes.configure(new AudioProcessor.AudioFormat(96000,1,C.ENCODING_PCM_24BIT_BIG_ENDIAN));
+        ck(out24Be.encoding==C.ENCODING_PCM_FLOAT,"24-bit BE input must upgrade to Float32");
+        hiRes.flush();
+        int vBe=0x010203;
+        ByteBuffer b24Be=buf(3);
+        b24Be.put((byte)((vBe>>16)&0xFF));b24Be.put((byte)((vBe>>8)&0xFF));b24Be.put((byte)(vBe&0xFF));
+        b24Be.flip();
+        hiRes.queueInput(b24Be);
+        near(hiRes.getOutput().getFloat(),vBe/8388608.0,1e-7,"24-bit BE LSB mismatch");
+        System.out.println("PASS 24-bit BE -> Float32 output preserves LSB (< 1e-7)");
     }
 }

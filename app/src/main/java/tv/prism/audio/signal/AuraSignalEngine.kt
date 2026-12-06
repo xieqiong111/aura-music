@@ -39,7 +39,7 @@ import java.util.Locale
 internal class AuraSignalEngine(private val context: Context, initial: AuraSettings, impulse: WavImpulse?) {
     var config = initial
         private set
-    private val dsp = if (initial.mode == AuraMode.DSP) AuraAudioProcessor() else null
+    private val dsp = if (initial.mode == AuraMode.DSP) AuraAudioProcessor(true) else null
     private var tags: Map<String,String> = emptyMap()
     private var sourceId: String? = null
     private var publicError: String? = null
@@ -49,6 +49,8 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     @Volatile private var track=WeakReference<AudioTrack>(null)
     @Volatile private var output: AudioSink.AudioTrackConfig? = null
     @Volatile private var sinkInput: Format? = null
+    @Volatile private var dspOutputFormat: Format? = null
+    @Volatile private var dspFloatActive: Boolean = false
     private val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
 
     init { apply(initial, impulse) }
@@ -66,7 +68,8 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     }
     fun rendererFactory(): DefaultRenderersFactory = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioOutputPlaybackParams:Boolean):AudioSink {
-            val builder = DefaultAudioSink.Builder(context).setEnableFloatOutput(dsp==null)
+            val builder = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(true)
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                 .setAudioTrackProvider { cfg, a, id, ctx ->
                     // Media3 still creates/owns/releases the AudioTrack. We only retain a weak handle.
@@ -74,18 +77,21 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
                         track=WeakReference(it); output=cfg
                     }
                 }
-            if (dsp!=null) builder.setAudioProcessors(arrayOf(dsp))
-            return object: ForwardingAudioSink(builder.build()) {
-                override fun supportsFormat(format:Format) = (dsp==null || format.sampleMimeType==MimeTypes.AUDIO_RAW) && super.supportsFormat(format)
-                override fun getFormatSupport(format:Format):Int =
-                    if(dsp!=null && format.sampleMimeType!=MimeTypes.AUDIO_RAW) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
-                override fun getFormatOffloadSupport(format:Format):AudioOffloadSupport =
-                    if(dsp!=null) AudioOffloadSupport.DEFAULT_UNSUPPORTED else super.getFormatOffloadSupport(format)
-                override fun configure(c:AudioSink.AudioSinkConfig) {
-                    if(dsp!=null && c.format.sampleMimeType!=MimeTypes.AUDIO_RAW)
-                        throw AudioSink.ConfigurationException("Hi-Fi DSP requires decoded PCM",c.format)
-                    super.configure(c)
-                    sinkInput=c.format
+            val inner = builder.build()
+            return if (dsp != null) {
+                Float32DspAudioSink(inner, dsp) { inputFmt, dspOutFmt, floatActive ->
+                    sinkInput = inputFmt
+                    dspOutputFormat = dspOutFmt
+                    dspFloatActive = floatActive
+                }
+            } else {
+                object : ForwardingAudioSink(inner) {
+                    override fun configure(c: AudioSink.AudioSinkConfig) {
+                        super.configure(c)
+                        sinkInput = c.format
+                        dspOutputFormat = null
+                        dspFloatActive = false
+                    }
                 }
             }
         }
@@ -182,7 +188,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
             appendLine("模式：${config.mode.name} · 应用 DSP：${if(dsp==null) "旁路" else if(config.eqBypass) "PCM 处理；EQ 和前级旁路" else "PCM 处理；${config.preset().bands.count { it.enabled }} 个有效 EQ 滤波器"}")
             val req=(config.mode==AuraMode.DSP && config.replay!="OFF")
             appendLine("ReplayGain：${if(!req) "关闭" else if(g.present) "${config.replay} 标签 ${g.db} dB；非扫描结果" else "${config.replay} 标签未提供；不施加增益"}")
-            if(meters!=null && meters.sampleRate>0) appendLine("实际 DSP 输入：${encoding(meters.pcmEncoding)} / ${hz(meters.sampleRate)} / ${ch(meters.channels)}")
+            if(meters!=null && meters.sampleRate>0) appendLine("实际 DSP 处理：${encoding(meters.pcmEncoding)} → ${encoding(meters.outputPcmEncoding)} / ${hz(meters.sampleRate)} / ${ch(meters.channels)}")
             if(meters!=null) appendLine("前级：${if(config.eqBypass) 0.0 else config.preset().preampDb} dB · FIR：${if(meters.firActive) "运行" else if(config.fir.isEmpty()) "关闭" else meters.firReason.ifBlank { "等待 PCM" }} · 峰值/RMS：${"%.3f / %.3f".format(Locale.ROOT,meters.peak,meters.rms)} · 削波计数：${meters.clippedSamples}")
             appendLine("应用 AudioTrack：$path · ${hz(cfg?.sampleRate)} / ${if(mask==0) "未知声道" else ch(Integer.bitCount(mask))}")
             appendLine("AudioTrack 实际路由：${routeName(routed)}；此轨直通能力：${when(decl){true->"系统声明可用";false->"系统未声明可用";else->"未知"}}")
