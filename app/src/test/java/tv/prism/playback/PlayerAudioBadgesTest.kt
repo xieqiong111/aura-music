@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.prism.audio.signal.AudioRouteCapabilities
@@ -15,7 +16,7 @@ import tv.prism.audio.signal.AudioRouteCapabilities
 class PlayerAudioBadgesTest {
 
     @Test
-    fun `parses Dolby Atmos JOC and multichannel bitrate honestly`() {
+    fun `parses Dolby Atmos JOC into cover emblem and clean bitrate channels output tags`() {
         val format = Format.Builder()
             .setSampleMimeType(MimeTypes.AUDIO_E_AC3_JOC)
             .setCodecs("ec+3")
@@ -30,28 +31,38 @@ class PlayerAudioBadgesTest {
 
         val badges = buildPlayerAudioBadges(
             facts = facts,
-            routeLabel = "HDMI eARC",
-            qualityFallback = "atmos"
+            runtime = AuraBadgeRuntime(
+                routeLabel = "HDMI eARC",
+                outputPassthrough = true,
+            ),
+            qualityFallback = "atmos",
         )
-        assertEquals("E-AC-3 JOC 768 kbps", badges.primary)
-        val labels = badges.tags.map { it.label }
-        assertTrue(labels.contains("Dolby Atmos 音轨"))
-        assertTrue(labels.contains("5.1"))
-        assertTrue(labels.contains("eARC"))
-        assertEquals(AudioBadgeTone.SPATIAL, badges.tags.first().tone)
+        assertEquals("E-AC-3 JOC", badges.primary)
+        assertEquals("Dolby Atmos", badges.dolbyCoverBadge)
+        assertEquals(listOf("768 kbps", "5.1", "eARC 直通"), badges.tags.map { it.label })
+        assertTrue(badges.tags.all { it.tone == AudioBadgeTone.NEUTRAL })
     }
 
     @Test
-    fun `parses TrueHD and DTS-X codecs accurately`() {
+    fun `parses Dolby codecs onto cover badge while DTS-X stays without Dolby emblem`() {
         val trueHd = Format.Builder()
             .setSampleMimeType(MimeTypes.AUDIO_TRUEHD)
             .setSampleRate(48000)
             .setChannelCount(8)
             .build()
         val trueHdBadges = buildPlayerAudioBadges(extractAudioStreamFacts(trueHd))
-        assertEquals("TrueHD 48kHz", trueHdBadges.primary)
-        assertTrue(trueHdBadges.tags.any { it.label == "Dolby TrueHD" && it.tone == AudioBadgeTone.SPATIAL })
-        assertTrue(trueHdBadges.tags.any { it.label == "7.1" })
+        assertEquals("TrueHD", trueHdBadges.primary)
+        assertEquals("Dolby TrueHD", trueHdBadges.dolbyCoverBadge)
+        assertEquals(listOf("7.1"), trueHdBadges.tags.map { it.label })
+
+        val eac3 = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_E_AC3).setChannelCount(6).build()
+        assertEquals("Dolby Digital+", buildPlayerAudioBadges(extractAudioStreamFacts(eac3)).dolbyCoverBadge)
+
+        val ac3 = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AC3).setChannelCount(6).build()
+        assertEquals("Dolby Audio", buildPlayerAudioBadges(extractAudioStreamFacts(ac3)).dolbyCoverBadge)
+
+        val ac4 = Format.Builder().setSampleMimeType("audio/ac4").setChannelCount(6).build()
+        assertEquals("Dolby AC-4", buildPlayerAudioBadges(extractAudioStreamFacts(ac4)).dolbyCoverBadge)
 
         val dtsX = Format.Builder()
             .setSampleMimeType("audio/vnd.dts.uhd;profile=p2")
@@ -59,11 +70,13 @@ class PlayerAudioBadgesTest {
             .setChannelCount(6)
             .build()
         val dtsXBadges = buildPlayerAudioBadges(extractAudioStreamFacts(dtsX))
-        assertTrue(dtsXBadges.tags.any { it.label == "DTS:X 音轨" && it.tone == AudioBadgeTone.SPATIAL })
+        assertEquals("DTS:X", dtsXBadges.primary)
+        assertNull(dtsXBadges.dolbyCoverBadge)
+        assertEquals(listOf("5.1"), dtsXBadges.tags.map { it.label })
     }
 
     @Test
-    fun `FLAC 24-96 shows Hi-Res, Float32 DSP, eARC, and explicit catalog bitrate without inventing Atmos`() {
+    fun `FLAC 24-96 shows concise bitrate channels and Float32 DSP without Hi-Res or Dolby clutter`() {
         val flac = Format.Builder()
             .setSampleMimeType(MimeTypes.AUDIO_FLAC)
             .setPcmEncoding(C.ENCODING_PCM_24BIT)
@@ -82,12 +95,10 @@ class PlayerAudioBadgesTest {
         )
 
         assertEquals("FLAC 24/96", badges.primary)
+        assertNull(badges.dolbyCoverBadge)
         val labels = badges.tags.map { it.label }
-        assertTrue(labels.contains("Hi-Res"))
-        assertTrue(labels.contains("登记 2840 kbps"))
-        assertTrue(labels.contains("Float32 DSP"))
-        assertTrue(labels.contains("eARC"))
-        assertFalse(labels.any { it.contains("Atmos") || it.contains("DTS") })
+        assertEquals(listOf("登记 2840 kbps", "2.0", "Float32 DSP"), labels)
+        assertFalse(labels.any { it.contains("Hi-Res") || it.contains("Atmos") || it.contains("eARC") })
     }
 
     @Test
@@ -117,15 +128,12 @@ class PlayerAudioBadgesTest {
             durationSeconds = 200.0,
         )
         assertEquals("FLAC 24/96", badges.primary)
-        val labels = badges.tags.map { it.label }
-        assertTrue(labels.contains("Hi-Res"))
-        assertTrue(labels.contains("约 2840 kbps"))
-        assertTrue(labels.contains("Float32 DSP"))
-        assertTrue(labels.contains("eARC"))
+        assertNull(badges.dolbyCoverBadge)
+        assertEquals(listOf("约 2840 kbps", "2.0", "Float32 DSP"), badges.tags.map { it.label })
     }
 
     @Test
-    fun `passthrough output displays direct bitstream and eARC without Float32 DSP`() {
+    fun `passthrough output shows eARC直通 without Float32 DSP and Dolby MAT sets cover emblem`() {
         val dtsHd = Format.Builder()
             .setSampleMimeType("audio/vnd.dts.hd;profile=ma")
             .setSampleRate(48000)
@@ -142,12 +150,10 @@ class PlayerAudioBadgesTest {
                 outputPassthrough = true,
             ),
         )
-        val labels = badges.tags.map { it.label }
-        assertTrue(labels.contains("DTS-HD MA"))
-        assertTrue(labels.contains("7.1"))
-        assertTrue(labels.contains("源码直通"))
-        assertTrue(labels.contains("eARC"))
-        assertFalse(labels.contains("Float32 DSP"))
+        assertEquals("DTS-HD MA", badges.primary)
+        assertNull(badges.dolbyCoverBadge)
+        assertEquals(listOf("3600 kbps", "7.1", "eARC 直通"), badges.tags.map { it.label })
+        assertFalse(badges.tags.any { it.label == "Float32 DSP" })
 
         val dolbyMatBadges = buildPlayerAudioBadges(
             facts = AudioStreamFacts(sampleMime = MimeTypes.AUDIO_RAW, sampleRateHz = 48000, channelCount = 8, pcmEncoding = C.ENCODING_PCM_24BIT),
@@ -157,21 +163,22 @@ class PlayerAudioBadgesTest {
                 outputPassthrough = true,
             ),
         )
-        assertTrue(dolbyMatBadges.tags.any { it.label == "Dolby MAT" && it.tone == AudioBadgeTone.SPATIAL })
+        assertEquals("Dolby Atmos", dolbyMatBadges.dolbyCoverBadge)
+        assertEquals(listOf("7.1", "eARC 直通"), dolbyMatBadges.tags.map { it.label })
     }
 
     @Test
-    fun `parses ALAC WAV APE and DSD without false spatial badges`() {
+    fun `parses ALAC WAV APE and DSD cleanly with zero spatial or Hi-Res clutter`() {
         val formats = listOf(
-            Triple("audio/alac", "ALAC 24/96", true),
-            Triple("audio/wav", "WAV 24/88.2", true),
-            Triple("audio/x-ape", "APE 16/44.1", false),
-            Triple("audio/dsf", "DSD 2822.4kHz", true),
+            "audio/alac" to "ALAC 24/96",
+            "audio/wav" to "WAV 24/88.2",
+            "audio/x-ape" to "APE 16/44.1",
+            "audio/dsf" to "DSD 2822.4kHz",
         )
         val rates = listOf(96000, 88200, 44100, 2_822_400)
         val pcms = listOf(C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_16BIT, C.ENCODING_INVALID)
 
-        formats.forEachIndexed { idx, (mime, expectedPrimary, expectHiRes) ->
+        formats.forEachIndexed { idx, (mime, expectedPrimary) ->
             val fmt = Format.Builder()
                 .setSampleMimeType(mime)
                 .setSampleRate(rates[idx])
@@ -180,8 +187,9 @@ class PlayerAudioBadgesTest {
                 .build()
             val badges = buildPlayerAudioBadges(extractAudioStreamFacts(fmt))
             assertEquals(expectedPrimary, badges.primary)
-            assertEquals(expectHiRes, badges.tags.any { it.label == "Hi-Res" })
-            assertFalse(badges.tags.any { it.tone == AudioBadgeTone.SPATIAL })
+            assertNull(badges.dolbyCoverBadge)
+            assertEquals(listOf("2.0"), badges.tags.map { it.label })
+            assertTrue(badges.tags.all { it.tone == AudioBadgeTone.NEUTRAL })
         }
     }
 }

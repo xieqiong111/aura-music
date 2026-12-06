@@ -62,7 +62,7 @@ private fun codecLabelForMime(sampleMimeType: String, codecsValue: String): Stri
         mime == "audio/eac3" -> "E-AC-3"
         mime == "audio/ac4" -> "AC-4"
         mime == "audio/true-hd" || mime == "audio/truehd" -> "TrueHD"
-        mime == "audio/vnd.dts.uhd;profile=p2" -> "DTS-UHD P2"
+        mime == "audio/vnd.dts.uhd;profile=p2" -> "DTS:X"
         mime == "audio/vnd.dts.uhd" -> "DTS-UHD"
         mime == "audio/vnd.dts.hd;profile=ma" -> "DTS-HD MA"
         mime == "audio/vnd.dts.hd;profile=lbr" -> "DTS-HD LBR"
@@ -133,7 +133,11 @@ internal fun audioStreamBadge(streamLabel: String): String {
 
 internal enum class AudioBadgeTone { SPATIAL, HIRES, NEUTRAL }
 internal data class AudioBadgeChip(val label: String, val tone: AudioBadgeTone = AudioBadgeTone.NEUTRAL)
-internal data class PlayerAudioBadges(val primary: String, val tags: List<AudioBadgeChip> = emptyList())
+internal data class PlayerAudioBadges(
+    val primary: String,
+    val tags: List<AudioBadgeChip> = emptyList(),
+    val dolbyCoverBadge: String? = null,
+)
 
 internal data class AudioStreamFacts(
     val streamLabel: String = "",
@@ -222,102 +226,85 @@ internal fun buildPlayerAudioBadges(
     val effectiveDspFloat = dspFloatActive || runtime.dspFloatActive
     val effectiveRoute = routeLabel.ifBlank { runtime.routeLabel }
 
-    val mergedLabel = formatStreamLabelParts(rawMime, rawCodecs, effectivePcm, effectiveRate, effectiveChannels, effectiveBitrateBps)
-    val basePrimary = audioStreamBadge(facts.streamLabel)
-    val mergedPrimary = audioStreamBadge(mergedLabel)
     val effectiveCodec = codecLabelForMime(rawMime, rawCodecs)
     val depthOnly = pcmDepthLabel(effectivePcm)?.substringBefore("-bit")
     val khzOnly = effectiveRate.takeIf { it > 0 }?.let { BigDecimal.valueOf(it.toLong(), 3).stripTrailingZeros().toPlainString() }
-    val losslessCodecs = setOf("FLAC", "ALAC", "PCM", "WAV", "APE")
+    val pcmOrLosslessCodecs = setOf("FLAC", "ALAC", "PCM", "WAV", "APE")
 
     val primary = when {
-        basePrimary.isNotBlank() && effectiveCodec in losslessCodecs && depthOnly != null && khzOnly != null && !basePrimary.contains("/") ->
-            "$effectiveCodec $depthOnly/$khzOnly"
-        basePrimary.isNotBlank() -> basePrimary
-        mergedPrimary.isNotBlank() -> mergedPrimary
+        effectiveCodec in pcmOrLosslessCodecs && depthOnly != null && khzOnly != null -> "$effectiveCodec $depthOnly/$khzOnly"
+        (effectiveCodec in pcmOrLosslessCodecs || effectiveCodec == "DSD") && khzOnly != null -> "$effectiveCodec ${khzOnly}kHz"
+        effectiveCodec != null -> effectiveCodec
         else -> audioQualityLabel(qualityFallback)
+    }
+
+    val dolbyCoverBadge = when {
+        mime == "audio/eac3-joc" || codecs.contains("ec+3") || runtime.outputEncoding == AudioRouteCapabilities.ENC_DOLBY_MAT ->
+            "Dolby Atmos"
+        mime == "audio/true-hd" || mime == "audio/truehd" ->
+            "Dolby TrueHD"
+        mime == "audio/eac3" ->
+            "Dolby Digital+"
+        mime == "audio/ac4" ->
+            "Dolby AC-4"
+        mime == "audio/ac3" ->
+            "Dolby Audio"
+        else -> null
     }
 
     val chips = mutableListOf<AudioBadgeChip>()
 
-    fun addChip(label: String, tone: AudioBadgeTone) {
-        if (label.isNotBlank() && chips.none { it.label == label } && chips.size < 5) {
-            chips += AudioBadgeChip(label, tone)
+    fun addChip(label: String) {
+        if (label.isNotBlank() && chips.none { it.label == label } && chips.size < 3) {
+            chips += AudioBadgeChip(label, AudioBadgeTone.NEUTRAL)
         }
     }
 
-    // 1. Track-level Dolby / DTS / object-audio markers (never inferred from filenames).
-    when {
-        mime == "audio/eac3-joc" || codecs.contains("ec+3") ->
-            addChip("Dolby Atmos 音轨", AudioBadgeTone.SPATIAL)
-        mime == "audio/true-hd" || mime == "audio/truehd" ->
-            addChip("Dolby TrueHD", AudioBadgeTone.SPATIAL)
-        mime == "audio/vnd.dts.uhd;profile=p2" ->
-            addChip("DTS:X 音轨", AudioBadgeTone.SPATIAL)
-        mime == "audio/vnd.dts.uhd" ->
-            addChip("DTS:X", AudioBadgeTone.SPATIAL)
-        mime == "audio/vnd.dts.hd;profile=ma" || runtime.outputEncoding == AudioRouteCapabilities.ENC_DTS_HD_MA ->
-            addChip("DTS-HD MA", AudioBadgeTone.SPATIAL)
-        mime == "audio/vnd.dts.hd" || mime.startsWith("audio/vnd.dts.hd") ->
-            addChip("DTS-HD", AudioBadgeTone.SPATIAL)
-        mime == "audio/vnd.dts" ->
-            addChip("DTS", AudioBadgeTone.SPATIAL)
-        mime == "audio/ac4" ->
-            addChip("Dolby AC-4", AudioBadgeTone.SPATIAL)
-        mime == "audio/eac3" ->
-            addChip("Dolby DD+", AudioBadgeTone.SPATIAL)
-        mime == "audio/ac3" ->
-            addChip("Dolby AC-3", AudioBadgeTone.SPATIAL)
-        runtime.outputEncoding == AudioRouteCapabilities.ENC_DOLBY_MAT ->
-            addChip("Dolby MAT", AudioBadgeTone.SPATIAL)
-    }
-
-    // 2. Real parsed Hi-Res indicator (> 48 kHz, >= 24-bit/Float PCM, or DSD).
-    val isDsd = mime in setOf("audio/dsf", "audio/dff", "audio/dsd")
-    if (effectiveRate > 48_000 || isHiResPcmEncoding(effectivePcm) || isDsd) {
-        addChip("Hi-Res", AudioBadgeTone.HIRES)
-    }
-
-    // 3. Bitrate badge (real Media3 stream bitrate first; else FnMusic catalog bitrate; else verified size/duration estimate).
+    // 1. 码率 (real stream bitrate -> FnMusic catalog bitrate -> size/duration estimate)
     if (!primary.contains("kbps")) {
         if (effectiveBitrateBps >= 500) {
             val kbps = (effectiveBitrateBps.toLong() + 500L) / 1000L
-            addChip("$kbps kbps", AudioBadgeTone.NEUTRAL)
+            addChip("$kbps kbps")
         } else if (catalogSpec != null) {
             val rawCatalogBitrate = catalogSpec.optLong("bitrate", 0L)
             if (rawCatalogBitrate > 0L) {
                 val kbps = if (rawCatalogBitrate < 10_000L) rawCatalogBitrate else (rawCatalogBitrate + 500L) / 1000L
-                if (kbps > 0L) addChip("登记 $kbps kbps", AudioBadgeTone.NEUTRAL)
+                if (kbps > 0L) addChip("登记 $kbps kbps")
             } else {
                 val sizeBytes = catalogSpec.optLong("size", 0L)
                 if (sizeBytes > 0L && durationSeconds > 1.0) {
                     val estKbps = ((sizeBytes * 8.0) / durationSeconds / 1000.0).roundToInt()
-                    if (estKbps in 16..50_000) {
-                        addChip("约 $estKbps kbps", AudioBadgeTone.NEUTRAL)
-                    }
+                    if (estKbps in 16..50_000) addChip("约 $estKbps kbps")
                 }
             }
         }
     }
 
-    // 4. Multichannel track badge.
+    // 2. 通道数
     when {
-        effectiveChannels == 6 -> addChip("5.1", AudioBadgeTone.NEUTRAL)
-        effectiveChannels == 8 -> addChip("7.1", AudioBadgeTone.NEUTRAL)
-        effectiveChannels > 2 -> addChip("${effectiveChannels}声道", AudioBadgeTone.NEUTRAL)
+        effectiveChannels == 1 -> addChip("1.0")
+        effectiveChannels == 2 -> addChip("2.0")
+        effectiveChannels == 6 -> addChip("5.1")
+        effectiveChannels == 8 -> addChip("7.1")
+        effectiveChannels > 2 -> addChip("${effectiveChannels}声道")
     }
 
-    // 5. Verified app output / eARC route badges.
-    when {
-        runtime.outputPassthrough -> addChip("源码直通", AudioBadgeTone.NEUTRAL)
-        effectiveMode == "DSP" && effectiveDspFloat -> addChip("Float32 DSP", AudioBadgeTone.NEUTRAL)
-        runtime.outputOffload -> addChip("Offload", AudioBadgeTone.NEUTRAL)
+    // 3. 输出方式 (single combined output / route label)
+    val outputBadge = when {
+        runtime.outputPassthrough && effectiveRoute == "HDMI eARC" -> "eARC 直通"
+        runtime.outputPassthrough && effectiveRoute == "HDMI ARC" -> "ARC 直通"
+        runtime.outputPassthrough -> "源码直通"
+        effectiveMode == "DSP" && effectiveDspFloat -> "Float32 DSP"
+        runtime.outputOffload -> "Offload"
+        effectiveRoute == "HDMI eARC" -> "HDMI eARC"
+        effectiveRoute == "HDMI ARC" -> "HDMI ARC"
+        effectiveRoute == "HDMI" -> "HDMI"
+        effectiveRoute == "USB 音频" -> "USB 音频"
+        else -> ""
     }
-    if (effectiveRoute == "HDMI eARC") {
-        addChip("eARC", AudioBadgeTone.NEUTRAL)
-    }
+    if (outputBadge.isNotBlank()) addChip(outputBadge)
 
-    return PlayerAudioBadges(primary = primary, tags = chips)
+    return PlayerAudioBadges(primary = primary, tags = chips, dolbyCoverBadge = dolbyCoverBadge)
 }
 
 data class VideoQualityOption(val key: String, val label: String, val height: Int = 0)

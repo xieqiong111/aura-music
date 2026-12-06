@@ -170,7 +170,6 @@ import tv.prism.ui.widgets.rememberAmbience
 import tv.prism.lyrics.LyricLine
 import tv.prism.lyrics.LyricStatus
 import tv.prism.playback.AudioBadgeChip
-import tv.prism.playback.AudioBadgeTone
 import tv.prism.playback.PlaybackPhase
 import tv.prism.playback.PlaybackMode
 import tv.prism.playback.PlayerAudioBadges
@@ -430,7 +429,53 @@ private fun calibrationText(ms: Long): String =
     if (ms == 0L) "0.0s" else "%+.1fs".format(ms / 1000f)
 
 @Composable
-private fun CoverPlate(song: Song?, modifier: Modifier = Modifier) {
+private fun DolbyCoverBadge(label: String, modifier: Modifier = Modifier) {
+    val c = LocalPrismColors.current
+    Row(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xBD12100E))
+            .border(1.dp, c.accent.copy(alpha = .45f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val emblemColor = c.accent
+        Canvas(Modifier.size(width = 16.dp, height = 10.dp)) {
+            val w = size.width
+            val h = size.height
+            val r = h * 0.5f
+            val bar = (w * 0.42f - r).coerceAtLeast(1f)
+            val leftD = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(bar, 0f)
+                arcTo(Rect(bar - r, 0f, bar + r, h), -90f, 180f, false)
+                lineTo(0f, h)
+                close()
+            }
+            val rightD = Path().apply {
+                moveTo(w, 0f)
+                lineTo(w - bar, 0f)
+                arcTo(Rect(w - bar - r, 0f, w - bar + r, h), -90f, -180f, false)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(leftD, emblemColor)
+            drawPath(rightD, emblemColor)
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(
+            label,
+            color = Color(0xFFF6F0E4),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = .4.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun CoverPlate(song: Song?, modifier: Modifier = Modifier, dolbyBadge: String? = null) {
     val c = LocalPrismColors.current
     val tier = LocalAuraVisualTier.current
     val motion = LocalAuraMotion.current
@@ -500,6 +545,12 @@ private fun CoverPlate(song: Song?, modifier: Modifier = Modifier) {
             .then(rimBorder),
     ) {
         CoverArt(song, Modifier.fillMaxSize(), 14.dp, sampleSize = null)
+        if (!dolbyBadge.isNullOrBlank()) {
+            DolbyCoverBadge(
+                dolbyBadge,
+                Modifier.align(Alignment.TopStart).padding(10.dp),
+            )
+        }
     }
 }
 
@@ -1055,7 +1106,7 @@ internal fun PrismPlayer(
         val hasExtraBadges = audioBadges.tags.isNotEmpty()
         val identityGap = when {
             compactHeight -> if (hasExtraBadges) 6.dp else 8.dp
-            hasExtraBadges -> 10.dp
+            hasExtraBadges -> 11.dp
             else -> 14.dp
         }
         val sleeveBig = if (compactHeight) {
@@ -1066,9 +1117,9 @@ internal fun PrismPlayer(
         val sleeveSmall = when {
             compactHeight -> minOf(
                 innerW * .292f,
-                (stageH - (if (hasExtraBadges) 96.dp else 74.dp) - identityGap).coerceAtLeast(92.dp),
+                (stageH - (if (hasExtraBadges) 86.dp else 74.dp) - identityGap).coerceAtLeast(94.dp),
             )
-            hasExtraBadges -> minOf(innerW * .292f, innerH * .45f)
+            hasExtraBadges -> minOf(innerW * .292f, innerH * .47f)
             else -> minOf(innerW * .292f, innerH * .49f)
         }
         // Reserve measured title height without changing the column width.
@@ -1079,7 +1130,7 @@ internal fun PrismPlayer(
         }
         val identityTop = when {
             compactHeight -> stageTop
-            hasExtraBadges -> insetTop + innerH * .10f
+            hasExtraBadges -> insetTop + innerH * .11f
             else -> insetTop + innerH * .12f
         }
         val artSize by animateDpAsState(
@@ -1250,7 +1301,7 @@ internal fun PrismPlayer(
         }
 
         Box(Modifier.offset(x = identityX, y = identityY).size(artSize).then(sleeveMotion)) {
-            CoverPlate(song, Modifier.fillMaxSize())
+            CoverPlate(song, Modifier.fillMaxSize(), dolbyBadge = audioBadges.dolbyCoverBadge)
         }
         if (centeredCover) {
             Box(
@@ -1987,41 +2038,19 @@ private fun StreamPill(platform: MusicPlatform?, text: String) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AudioBadgeRow(tags: List<AudioBadgeChip>, modifier: Modifier = Modifier) {
+private fun AudioSpecLine(tags: List<AudioBadgeChip>, modifier: Modifier = Modifier) {
     if (tags.isEmpty()) return
     val c = LocalPrismColors.current
-    FlowRow(
+    Text(
+        tags.joinToString("  ·  ") { it.label },
+        color = c.muted.copy(alpha = .84f),
+        fontSize = 11.sp,
+        style = TextStyle(fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        tags.forEach { chip ->
-            val bg = when (chip.tone) {
-                AudioBadgeTone.SPATIAL -> c.accent.copy(alpha = .16f)
-                AudioBadgeTone.HIRES -> c.accent.copy(alpha = .11f)
-                AudioBadgeTone.NEUTRAL -> c.foreground.copy(alpha = .07f)
-            }
-            val border = when (chip.tone) {
-                AudioBadgeTone.SPATIAL -> c.accent.copy(alpha = .48f)
-                AudioBadgeTone.HIRES -> c.accent.copy(alpha = .32f)
-                AudioBadgeTone.NEUTRAL -> c.muted.copy(alpha = .24f)
-            }
-            val fg = if (chip.tone == AudioBadgeTone.NEUTRAL) c.muted else c.accent
-            Text(
-                chip.label,
-                color = fg,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clip(RoundedCornerShape(50))
-                    .background(bg)
-                    .border(1.dp, border, RoundedCornerShape(50))
-                    .padding(horizontal = 7.dp, vertical = 1.5.dp),
-            )
-        }
-    }
+    )
 }
 
 /* stacked = nothing beside the sleeve, so the words sit in a column of their own and centre
@@ -2050,8 +2079,8 @@ private fun IdentityText(
             Spacer(Modifier.height(16.dp))
             StreamPill(platform, stream)
             if (tags.isNotEmpty()) {
-                Spacer(Modifier.height(7.dp))
-                AudioBadgeRow(tags)
+                Spacer(Modifier.height(5.dp))
+                AudioSpecLine(tags)
             }
             if (status.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))
@@ -2078,8 +2107,8 @@ private fun IdentityText(
                 }
             }
             if (tags.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                AudioBadgeRow(tags, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(5.dp))
+                AudioSpecLine(tags, Modifier.fillMaxWidth())
             }
         }
     }
@@ -2295,11 +2324,10 @@ private fun Immersion(
                 Spacer(Modifier.width(12.dp))
                 Text(meta, color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            val spatialChip = audioBadges.tags.firstOrNull { it.tone == AudioBadgeTone.SPATIAL }
             val immersionBadge = listOfNotNull(
+                audioBadges.dolbyCoverBadge,
                 audioBadges.primary.takeIf { it.isNotBlank() },
-                spatialChip?.label,
-            ).joinToString(" · ")
+            ).distinct().joinToString(" · ")
             if (immersionBadge.isNotBlank()) {
                 Spacer(Modifier.width(12.dp))
                 Text(
