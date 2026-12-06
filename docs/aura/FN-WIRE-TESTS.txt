@@ -9,4 +9,5 @@ PASS HTTP 401 distinguished from valid code=0
 PASS Range + scoped signed cookie backed by real HTTP partial response
 PASS same-service temporary redirect re-signs and preserves Range
 PASS cross-origin cleartext temporary URL rejected before requesting it
-11 passed
+PASS HTTP 503 classified as transient retryable failure unlike 401 and business errors
+12 passed

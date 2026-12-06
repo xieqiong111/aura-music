@@ -3,11 +3,11 @@
 
 ## 运行时信号从哪儿来
 - 私有库的 size、bitDepth、sampleRate、channel 来自服务端条目（若返回）；播放器显示的轨道 MIME、容器、采样率、声道、平均码率来自 Media3 选中音轨的 Format。两组不互相替代。使用原始播放接口，不等于已证明服务端字节与源文件逐字节一致。
-- 系统解码器：记录 AnalyticsListener 的实际音频解码器初始化/释放事件；Android 10+ 按系统 MediaCodecList 的 HW/SW/vendor 标记分类。低版本不根据 c2/OMX 等名字猜测。
-- 解码后的 PCM：只在配置实际 AudioSink 时记录其输入，不把源轨标志猜成解码输出。监视 Media3 创建的真实 AudioTrack（弱引用），从播放中的 track 读取 routedDevice；未播放、系统不报告的值标成未知。AudioTrack 编码、采样率、声道掩码是应用输出范围，不是物理 DAC 采样率。
-- 仅对选中音轨、实际路由查询 Media3 AudioCapabilities；声明可直通 ≠ 正在直通。压缩 Offload ≠ HDMI 码流。普通 PCM 不显示 Atmos/DTS:X。媒体对象标志和最终终端显示分开。Android 早期系统对直通能力可能报告所有可用路径。直通/平台选择可能退到核心音轨或 PCM，最终以功放输入信息和实测为准。
-- 路由发生变化时，Media3 自身动态更新输出能力；额外轮询正在播放的 AudioTrack 的真实路由（约 850 ms），只在路由确认后恢复对应配置。设备标识在应用沙盒内散列，不展示地址。系统不给稳定地址的同名、同类型设备可能共用配置。开机先用 Pure，直到确认实际路由；切换模式会短暂重建播放器，在可 Seek 时恢复位置，不保证无声切换。厂商 EQ、HDMI 握手和最终混音超出普通应用可观察范围。
-- 可选模式：Pure：无自定义 PCM 处理器，优先高位深浮点路径与系统允许且支持 gapless 的 offload；非 bit-perfect 承诺。Surround：不安装应用 DSP，关闭压缩 offload 优先尝试系统的码流或原生解码；不会强制电视输出不支持的格式。Hi-Fi DSP：拒绝所有编码直通/Offload，要求系统输出 PCM；当前 Media3 自定义处理链走 16-bit PCM 输入路径，内部滤波使用浮点计算。这**不是**全链 24/32-bit DSP。打开 EQ 必须显式切换；退出时保留预设，不应用到直通。
+- 系统解码器：记录 AnalyticsListener 的实际音频解码器初始化/释放与 `AudioTrack` 初始化/释放事件；Android 10+ 按系统 MediaCodecList 的 HW/SW/vendor 标记分类。低版本不根据 c2/OMX 等名字猜测。
+- 解码后的 PCM：只在配置实际 AudioSink 时记录其输入与 DSP 输出精度，不把源轨标志猜成解码输出。监视 Media3 创建的真实 AudioTrack（弱引用）与 `AudioTrack.OnRoutingChangedListener`，读取 `routedDevice`；未播放或系统不报告的值标成未知。AudioTrack 编码、采样率、声道掩码及 `AudioRouteCapabilities`（结合 API 33+ `getDirectProfilesForAttributes`、`AudioDeviceInfo.audioProfiles` 与低版本 `encodings` 区分标准 ARC 与 eARC）均仅代表应用与系统声明层能力，不是物理 DAC / 功放实测输入。
+- 仅对选中音轨、实际路由查询 Media3 AudioCapabilities；声明可直通 ≠ 正在直通。压缩 Offload ≠ HDMI 码流。普通 PCM 不显示 Atmos/DTS:X。媒体对象标志和最终终端显示严格按【1. 源格式】【2. 解码格式】【3. 应用输出】【4. 终端实际输入】四层分开呈现。直通/平台选择可能退到核心音轨或 PCM，最终以功放输入信息和实测为准。
+- 路由发生变化时，结合 `AudioManager.AudioDeviceCallback`、`OnRoutingChangedListener` 与 450 ms 防抖 `RouteSwitchCoordinator` 合并 HDMI/eARC/CEC 握手脉冲后恢复对应设备配置（并保留低频兜底轮询）；设备标识在应用沙盒内散列，不展示地址。开机先用 Pure，直到确认实际路由；切换模式会短暂重建播放器，在可 Seek 时恢复位置，不保证无声切换。厂商 EQ、HDMI 握手和最终混音超出普通应用可观察范围。
+- 可选模式：Pure：无自定义 PCM 处理器，优先高位深浮点路径与系统允许且支持 gapless 的 offload；非 bit-perfect 承诺。Surround：不安装应用 DSP，关闭压缩 offload 优先尝试系统的码流或原生解码；不会强制电视输出不支持的格式。Hi-Fi DSP：拒绝所有编码直通/Offload，要求系统输出 PCM；通过 `Float32DspAudioSink` 请求并接收系统解码出的高分辨率 PCM（含 24/32-bit/Float32），在内部双精度 DSP 后以 `PCM_FLOAT` 输出给 `DefaultAudioSink`（仅在设备不支持浮点时显式回退 PCM 16-bit）。打开 EQ 必须显式切换；退出时保留预设，不应用到直通。
 - 同 UID MediaSession 读写协议；UI/遥控端不接触底层 Codec 或音频线程。原有播放与界面进程隔离未取消。FIR 仅支持有界本地 RIFF/WAV；SHA-256 重新校验，不支持网络链接/任意本地路径。A/B 循环限同一首可 Seek 曲目，约 100ms 粒度，不做 sample-accurate 声明。
 
 ## 格式矩阵

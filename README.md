@@ -1,221 +1,82 @@
-<div align="center">
+# Aura Music
 
-<img src="docs/assets/brand.png" width="420" alt="PrismAura 极光音乐">
+**专为 Android TV / TCL Q10L Pro 客厅大屏与私有无损音乐库打造的 PrismAura TV 增强分支**
 
-**为 TV 而生，让音乐成为客厅的主角。**
+`music.aura.tv` · 基于 [shellvon/prismaura-tv](https://github.com/shellvon/prismaura-tv)（`a9228792`）增量演进  
+保留原版 UI、逐字歌词动画、氛围画框、播放队列与局域网手机扫码交互
 
-大屏看封面与歌词，遥控器一键开听。<br>
-手机扫码完成输入和管理，把轻松留在手里。
+[核心增强](#核心增强) · [诚实边界](#诚实边界与系统限制) · [构建与验证](#构建与验证) · [发布与上游同步](docs/aura/RELEASE-AND-SYNC.md) · [文档索引](#文档索引)
 
-<p align="center">
-  <a href="https://github.com/shellvon/prismaura-tv/releases/latest"><img src="https://shieldcn.dev/github/release/shellvon/prismaura-tv/stable.svg?mode=dark&amp;radius=14&amp;font=geist&amp;split=true&amp;height=28&amp;fontSize=13&amp;labelColor=151619&amp;labelTextColor=e8c78d&amp;labelOpacity=1&amp;color=333230&amp;valueColor=e8c78d&amp;logoColor=e8c78d&amp;label=Release" height="28" alt="最新稳定版"></a>
-  &nbsp;
-  <a href="https://github.com/shellvon/prismaura-tv/releases"><img src="https://shieldcn.dev/github/downloads-asset/shellvon/prismaura-tv/PrismAura.apk.svg?mode=dark&amp;radius=14&amp;font=geist&amp;split=true&amp;height=28&amp;fontSize=13&amp;labelColor=151619&amp;labelTextColor=e8c78d&amp;labelOpacity=1&amp;color=333230&amp;valueColor=e8c78d&amp;logoColor=e8c78d&amp;label=APK%20downloads" height="28" alt="APK 累计下载量"></a>
-  &nbsp;
-  <a href="https://github.com/shellvon/prismaura-tv/commits/main/"><img src="https://shieldcn.dev/github/commits/shellvon/prismaura-tv/main.svg?mode=dark&amp;radius=14&amp;font=geist&amp;split=true&amp;height=28&amp;fontSize=13&amp;labelColor=151619&amp;labelTextColor=e8c78d&amp;labelOpacity=1&amp;color=333230&amp;valueColor=e8c78d&amp;logoColor=e8c78d&amp;label=Commits" height="28" alt="main 分支提交数量"></a>
-  &nbsp;
-  <a href="LICENSE"><img src="https://shieldcn.dev/github/license/shellvon/prismaura-tv.svg?mode=dark&amp;radius=14&amp;font=geist&amp;split=true&amp;height=28&amp;fontSize=13&amp;labelColor=151619&amp;labelTextColor=e8c78d&amp;labelOpacity=1&amp;color=333230&amp;valueColor=e8c78d&amp;logoColor=e8c78d&amp;label=License" height="28" alt="MIT License"></a>
-  &nbsp;
-  <img src="https://shieldcn.dev/badge/Platform-Android%20TV%206.0%2B-orange.svg?mode=dark&amp;radius=14&amp;font=geist&amp;split=true&amp;height=28&amp;fontSize=13&amp;labelColor=151619&amp;labelTextColor=e8c78d&amp;labelOpacity=1&amp;color=333230&amp;valueColor=e8c78d" height="28" alt="Android TV 6.0+">
-  &nbsp;
-  <a href="docs/PLUGIN_API.md"><img src="https://shieldcn.dev/badge/Ecosystem-MusicFree%20Plugin-success.svg?mode=dark&amp;radius=14&amp;font=geist&amp;split=true&amp;height=28&amp;fontSize=13&amp;labelColor=151619&amp;labelTextColor=e8c78d&amp;labelOpacity=1&amp;color=333230&amp;valueColor=e8c78d" height="28" alt="MusicFree 插件兼容"></a>
-</p>
+---
 
-[官网](https://tv-music.240524.xyz/) · [特性](#特性) · [遥控操作](#遥控操作) · [界面预览](#界面预览) · [开始听](#开始听) · [插件接入](docs/PLUGIN_API.md)
+## 核心增强
 
-</div>
+- **飞牛音乐（FnMusic）深度适配（TV + 手机 H5 双端同步）**
+  - 多服务器独立隔离、Android Keystore AES-GCM 加密凭据持久化、原地编辑连接信息与凭据校验（保留已有缓存与历史密码选项）。
+  - FN Connect 中继多节点探测与顺序故障切换（仅限 `.fnos.net` / `.5ddd.com` HTTPS 域）。
+  - 幂等读取接口网络抖动/502/503/504 自动退避重试与 401 重登录恢复（绝不自动重放写操作 POST，防重复收藏/加歌单）；音轨流读取器（`FnStreamReader`）支持播放中途断流按 `Range` 自动重连并核验 `ETag`/`Last-Modified` 一致性。
+  - 分服务器 bounded LRU + TTL 目录缓存（5 分钟 TTL、每服最多 128 页、跳过随机电台），支持全专辑 / 完整歌单 / 艺术家 / 流派全量收集连播（上限 50 页 / 3000 曲，截断报错不静默残缺）、刷新清缓存以及跨页面收藏/歌单状态实时同步。
+- **高精度 Float32 PCM DSP 引擎（Media3 1.11.1）**
+  - 通过 `Float32DspAudioSink` + `AuraAudioProcessor` 绕过 Media3 `DefaultAudioSink` 在 `enableFloatOutput=true` 时跳过用户处理器、以及在关闭时将高位深 PCM 降至 16-bit 的限制：8/16/24/32-bit 与 Float32 线性 PCM 直接进入双精度 DSP 运算，并以 `PCM_FLOAT` 送入后端 `AudioTrack`（仅在设备不支持浮点时显式回退 PCM 16-bit 并在诊断页如实标注）。
+  - 支持 32 段双精度 RBJ PEQ、10/15/31 段 GEQ、AutoEq / Equalizer APO 导入、≤ 512 KiB RIFF/WAV 零延迟分段卷积 FIR、Track/Album ReplayGain（带 Peak 防削波）、声道矩阵与联动 DRC/限幅器、32 频带谱与电平读数、A/B 区间循环。
+- **eARC / Dolby Atmos / TrueHD / DTS-HD / DTS:X 能力检测与 4 层信号诊断**
+  - 区分标准 HDMI ARC 与 HDMI eARC 路由，综合 Android API 33+ `AudioManager.getDirectProfilesForAttributes`、`AudioDeviceInfo.audioProfiles` 与低版本 `encodings` 生成能力矩阵。
+  - 音频工作台与手机 H5 严格分四层呈现：**【1. 源格式】 → 【2. 解码格式】 → 【3. 应用输出】 → 【4. 终端实际输入】**，绝不将文件名、曲库登记或源码参数伪装成终端 bit-perfect 或功放已激活对象音频。
+- **TCL Q10L Pro 大屏遥控焦点与事件驱动路由切换**
+  - 为 `AuraLibrary`、`AuraAudioPanel`、`AuraEqEditor` 纵向滚动容器接入单次边缘对齐规格 `rememberEdgeBringIntoViewSpec(12.dp)`，并以 `ChoicePopup` 替代横向多芯片行，避免左右键被横向焦距拦截、杜绝长按上下键抖动回弹。
+  - 结合系统 `AudioManager.AudioDeviceCallback`、`AudioTrack.OnRoutingChangedListener` 与 450 ms 防抖状态机 `RouteSwitchCoordinator` 合并 HDMI/eARC/CEC 握手抖动，大幅降低常驻轮询频率，提升 8 小时以上长时播放稳定性。
+- **保留原版 PrismAura TV 体验与进程隔离**
+  - 完整保留原版播放器 UI、逐字歌词动效、OLED 防烧屏画框、聚会点歌台与三进程架构（UI 主进程、`:player` 播放进程、`:plugins` 插件进程）；纯使用 Android 系统解码器，不捆绑 FFmpeg 或软解库。
 
-## 特性
+---
 
-- 📺 **专为电视遥控器打造**：方向键流畅浏览，确定键即开即播；长按确定键或按菜单键呼出上下文操作菜单，返回键逐层恢复焦点，彻底摆脱手机移植版的割裂感。
-- 🖼️ **氛围画框与 OLED 客厅护屏**：播放页一键切入「氛围画框」，以低眩光建筑感时钟、黑胶微光底座与轻柔单行歌词把闲置电视变成客厅艺术摆件；支持每分钟 OLED 防烧屏亚像素微移，以及无操作自动切入氛围画框、沉浸歌词或纯黑熄屏。
-- 🎉 **聚会点歌台（扫码接龙模式）**：开启聚会点歌后，朋友用微信或相机扫码即可直接搜索点歌、插播下一首并附带点歌昵称，电视角落柔光提示新点歌；客人手机自动隐藏切歌、设置与音源管理，多人同乐不抢遥控器。
-- 🎤 **逐字歌词与沉浸听歌**：封面取色动态点亮暗室并自动压暗保对比度；支持原文、翻译与注音同步滚动，词级时间戳逐字羽化高亮与间奏呼吸导唱点。插件缺词时可按需开启 [LRCLIB](https://lrclib.net/)、[酷狗](https://www.kugou.com/)、[网易云](https://music.163.com/) 并发兜底，播放页可随时切换词源、字号与时间校准。
-- 🎬 **原生大屏 MV 剧院**：支持 MV 的曲目可在播放页或歌曲菜单一键观看；时长相近时自动同频歌曲进度，支持清晰度切换、±6 dB 独立响度平衡、倍速、单曲循环、适应／铺满比例切换，退出 MV 时以 320ms 柔光混音平滑接回音乐。
-- 📱 **零安装局域网手机协同**：同一 Wi-Fi 扫码即控，支持用手机搜索点歌、同屏扫码粘贴音源订阅（自动提取分享文案中的链接）、管理插件配置与全量备份恢复，无需另装手机 App。
-- 🎧 **真实音频格式呈现与无缝预加载**：播放页实时显示实际解码流信息（如 `FLAC 24/96`、`MP3 320k`），并在曲目尾声提前预热下一首流媒体与歌词，减少切歌等待；支持同源音质自动降档、换源记忆与「播放失败自动换源」（默认关闭）。
-- 🎨 **三套克制主题与极光电台**：内置极夜暖金、晨光白瓷、静谧黑白三套主题（不给封面加滤镜）；不想选歌时，开启「极光电台」在收藏、最近播放与推荐榜单之间自动续曲。
-- 🔌 **开放兼容 MusicFree 插件生态**：按需导入信任的插件或订阅，支持本机曲库优先联合检索与单曲／歌单链接导入（暂不支持导入歌手）；平台扫码登录与推荐／榜单能力由所装插件按需提供。
+## 诚实边界与系统限制
 
-客户端不内置广告 SDK，也不提供广告位。收藏、历史和歌单保存在本机，不配置集中遥测或崩溃上报；联网行为限于插件请求、外部歌词源、局域网手机遥控与版本更新检查，详见 [安全说明](SECURITY.md)。
+- **不承诺端到端 bit-perfect**：Android TV 混音器、厂商音效后处理与电视音频策略位于应用进程之外，应用层无法读取功放/回音壁芯片的实际输入，面板第 4 层始终如实标注为未知。
+- **格式识别 ≠ 硬件直通成功**：容器或音轨可被识别并移交系统，但 TrueHD Atmos、DTS:X、多声道 PCM 及 192 kHz 输出是否生效取决于 TCL 固件、HDMI/eARC 线材握手与功放解码能力。
+- **不含私有音乐库或转码服务**：仅适配标准公开客户端协议，不捆绑插件、订阅源或音频文件；无真实 TCL TV / AVR / NAS 连接时，任何 JVM 编译、单测或模拟测试均不代表真机硬件验收。
 
+---
 
-## 遥控操作
+## 构建与验证
 
-**选中内容后，长按确定键，或按遥控器菜单键，打开操作菜单。** 可用操作随内容类型和音源能力变化。
-
-| 选中位置 | 可用操作示例 |
-| --- | --- |
-| 歌曲或播放队列中的歌曲 | 播放、下一首播放、收藏、加入歌单，进入歌手／专辑详情；在最近播放或本机歌单中还可删除记录或移出歌单 |
-| 歌手、专辑或歌单卡片 | 查看详情、收藏，或删除本机歌单 |
-| 播放页「⋯ → 极光电台」 | 开启或关闭电台 |
-
-「我的」页用左右键切换分类，按确定进入右侧操作区，按下浏览内容。「搜索」页类型标签按确定切换，音源筛选位于左侧，支持短按单选与长按多选叠加。
-
-播放页顶部可按需切入 **MV**、**沉浸** 或 **画框** 模式，「⋯」提供音质、播放模式、电台和歌词设置，列表按钮打开队列。点击单曲会加入并播放，保留原队列；「播放全部」替换队列，队列中的歌曲可长按管理。
-
-沉浸与氛围画框模式下，确定键播放／暂停，上下键切换上一首／下一首，左右键快退／快进 10 秒，返回键退出；暂停时屏幕中央显示柔和暂停提示，播放时保持纯净视野。自动护屏进入纯黑熄屏后，按确定或返回即可唤醒画面。
-
-> 还没装 App 也可以先看：[官网](https://tv-music.240524.xyz/)提供逐字歌词实录和首页、发现、收藏、设置、手机遥控等界面预览；录屏不播放真实音频。
-
-## 界面预览
-
-<a href="site/images/experience-player.webp"><img src="site/images/experience-player.webp" width="100%" alt="PrismAura 播放页截图：王菲《微风细雨（Live）》、封面、歌词与播放控制"></a>
-
-<p align="center"><sub>电视播放页截图 · 王菲《微风细雨（Live）》</sub></p>
-
-<a href="site/media/lyrics-yrc-demo.webm"><img src="site/images/lyrics-yrc-poster.webp" width="100%" alt="王菲《微风细雨（Live）》在 PrismAura 中逐字高亮歌词的实机画面"></a>
-
-<p align="center"><sub>逐字歌词实录 · 网易音源返回 YRC 词级时间戳；逐字效果取决于插件是否提供词级数据，格式与精度因音源而异</sub></p>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <strong>首页 · 接着听与最近播放</strong><br><br>
-      <a href="site/images/experience-home.webp"><img src="site/images/experience-home.webp" width="100%" alt="PrismAura 首页界面预览"></a>
-    </td>
-    <td width="50%" align="center">
-      <strong>发现 · 歌单与音乐榜单</strong><br><br>
-      <a href="site/images/experience-discover.webp"><img src="site/images/experience-discover.webp" width="100%" alt="PrismAura 发现页界面预览"></a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <strong>收藏与最近 · 本机音乐分区管理</strong><br><br>
-      <a href="site/images/experience-library.webp"><img src="site/images/experience-library.webp" width="100%" alt="PrismAura 我的页面界面预览"></a>
-    </td>
-    <td align="center">
-      <strong>设置 · 主题与播放偏好</strong><br><br>
-      <a href="site/images/experience-settings.webp"><img src="site/images/experience-settings.webp" width="100%" alt="PrismAura 设置页主题与播放偏好预览"></a>
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <strong>手机遥控 · 手机输入与播放控制</strong><br><br>
-      <a href="site/images/experience-phone.webp"><img src="site/images/experience-phone.webp" width="100%" alt="手机遥控页面预览"></a>
-    </td>
-    <td width="50%" align="center">
-      <strong>扫码连接 · 截图中的二维码不可用</strong><br><br>
-      <a href="site/images/experience-qr.webp"><img src="site/images/experience-qr.webp" width="100%" alt="手机遥控二维码弹窗预览，二维码已替换为无效图案"></a>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <strong>沉浸播放 · 全屏歌词与封面氛围</strong><br><br>
-      <a href="site/images/preview-immersive.webp"><img src="site/images/preview-immersive.webp" width="100%" alt="沉浸播放界面预览"></a>
-    </td>
-    <td width="50%" align="center">
-      <strong>自动护屏熄屏 · 屏幕渐暗，音乐继续</strong><br><br>
-      <a href="site/images/preview-screen-off.webp"><img src="site/images/preview-screen-off.webp" width="100%" alt="自动护屏熄屏界面预览"></a>
-    </td>
-  </tr>
-</table>
-
-<p align="center"><sub>界面截自 Android TV 模拟器；手机页面为界面预览。截图中的手机遥控二维码不能用于连接。</sub></p>
-
-## 开始听
-
-需要 **Android 6.0+（API 23）** 和可用的 Android System WebView；运行时兼容 Chrome 66。
-
-1. 安装 APK，在「设置 → 音源」添加自己信任的插件或订阅。
-2. 按需配置账号；插件支持时可扫码登录。
-3. 搜索歌曲，或从首页开启「极光电台」持续收听；到「发现」挑选分类歌单与榜单。
-
-「我的」按歌曲、专辑、歌手、歌单、最近分类；导入入口在歌单分类右侧，可导入插件支持的歌单或单曲链接，暂不支持导入歌手。单曲会保存为只有一首歌的本机歌单。收藏、历史与导入的歌单保存在本机；删除本机歌单会再次确认。
-
-> [!TIP]
-> 本仓库与客户端**不附带平台插件、订阅地址或音乐内容**。请自行添加信任的音源；功能与播放权限由所装插件和对应服务决定。
-
-截图为界面演示，二维码不能用于实际登录。配置和备份可能包含凭据，详见 [安全说明](SECURITY.md)。
-
-## 常见问题
-
-<details>
-<summary>是否支持车机版、平板或触控操作？</summary>
-
-从 **0.12.0** 起，同一份 APK 已补充 Android 车机、平板的自适应缩放与触控操作（点击、长按菜单、拖动进度等），并适配华为智慧屏指针。可在允许自行安装 APK、运行 Android 6.0+ 且具备可用 Android System WebView 的设备上尝试使用，无需另外下载车机版。
-
-这些适配目前主要基于模拟器测试，实际兼容性仍取决于设备系统、WebView 和安装限制。遇到问题欢迎在相关 Issue 中补充设备型号、系统版本及复现步骤：[车机缩放与触控 #10](https://github.com/shellvon/prismaura-tv/issues/10)、[智慧屏指针 #11](https://github.com/shellvon/prismaura-tv/issues/11)、[系统输入法 #13](https://github.com/shellvon/prismaura-tv/issues/13)。
-
-</details>
-
-<details>
-<summary>有 PC 或 iOS 版本吗？</summary>
-
-本项目目前专注于 Android TV，暂时没有开发 PC 或 iOS 版本的计划。
-
-需要这些平台的用户，推荐关注社区项目 [HimiHL/prismaura-flutter](https://github.com/HimiHL/prismaura-flutter)。该项目基于 Flutter 开发，其 README 列出了 iOS、Windows 与 macOS 支持；由社区独立维护，具体功能、安装方式与适配进展请以该项目说明为准。
-
-</details>
-
-<details>
-<summary>为什么安装后没有歌曲？</summary>
-
-PrismAura 不附带音源。在「设置 → 音源」添加自己信任的插件或订阅后，再搜索歌曲或浏览歌单。可以用手机扫码粘贴地址，或在手机音源页选择本地 `.js` 文件；接入范围见 [插件 API 与能力矩阵](docs/PLUGIN_API.md)。
-
-</details>
-
-<details>
-<summary>为什么搜到了歌曲，却无法播放？</summary>
-
-搜索结果不代表一定可播放，实际取决于插件、内容服务、账号权限和网络。先检查插件是否有更新，并按插件要求完成配置；需要登录的内容，应使用自己的账号。
-
-「设置 → 播放」可开启“播放失败自动换源”（默认关闭）：即使未开启，单一高音质不可用时也会自动尝试同音源的更低音质；开启后，当本源所有音质均不可用时会自动尝试其他已启用音源的同版本歌曲。自动换源或手动选择「相同版本」播通后会记住可用音源，下次直接播放（失效时自动重选）；该开关与换源记忆均随备份导出和恢复。
-
-</details>
-
-<details>
-<summary>导入音源时报 Invalid or unexpected token？</summary>
-
-设备 WebView 太老，认不出插件里的新语法（如 BigInt、`?.`），与网络或订阅无关。可换其它版本的插件或音源；插件作者见 [语法与引擎版本](docs/PLUGIN_API.md#语法与引擎版本)。
-
-</details>
-
-<details>
-<summary>应用需要哪些权限？</summary>
-
-PrismAura 不申请存储、定位、相机、麦克风或通讯录权限。当前版本声明的权限如下：
-
-| 权限 | 用途 |
-| --- | --- |
-| `INTERNET` | 访问音源插件、外部歌词源与检查更新 |
-| `ACCESS_NETWORK_STATE` | 判断网络状态，供播放失败换源和恢复使用 |
-| `WAKE_LOCK` | 播放期间保持设备唤醒 |
-| `FOREGROUND_SERVICE` | 退出界面后继续播放 |
-| `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 以媒体播放类型运行前台服务 |
-| `REQUEST_INSTALL_PACKAGES` | 下载更新后交给系统安装器，由你确认安装 |
-
-外部歌词请求只发送歌名、歌手、专辑和时长，不携带账号或设备标识；手机遥控仅在局域网内通信。完整的数据处理边界见 [安全说明](SECURITY.md)。
-
-</details>
-
-<details>
-<summary>更新需要卸载旧版本吗？</summary>
-
-不需要。使用相同包名、相同签名且版本更高的安装包覆盖升级，可以保留现有应用数据；也可在「设置 → 关于」检查更新。自行构建时需要沿用原签名，见 [签名与覆盖更新](docs/DEVELOPMENT.md#签名与覆盖更新)。
-
-</details>
-
-## 开发说明
-
-本项目采用 Vibe Coding，开发过程中使用了 AI 辅助。代码、文档及功能描述可能存在错误或遗漏，不能保证完全正确；欢迎通过 Issue 或贡献指出问题。
-
-## 构建与接入
-
-使用 JDK 17、Android SDK 37（target 34，最低运行版本 API 23）：
+环境要求：JDK 21（或 JDK 17）、Android SDK Platform 37.0、Build Tools 36.0.0。项目自带 Gradle Wrapper 9.3.1。
 
 ```sh
-./gradlew :app:assembleDebug
+# 1. Pure JVM DSP 14 套件
+./tools/aura-dsp/run.sh
+
+# 2. Media3 AudioProcessor 精度与格式适配校验
+./tools/aura-dsp/check-media3.sh
+
+# 3. FnMusic 签名 / 协议向量 / 5xx 重试自检
+./tools/aura/test-fnwire.sh
+
+# 4. Android 单元测试、Lint 与全量构建
+./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+
+# 5. R8 / ProGuard 缩减与 Release 安全护栏校验
+./gradlew --no-daemon :app:verifyReleaseGuardrails :release-smoke:assembleMinified
 ```
 
-APK：`app/build/outputs/apk/debug/app-debug.apk`。release 沿用已有 APK 的签名，支持覆盖升级；推送版本标签可自动发布 APK 和更新说明，详见 [发布指南](docs/DEVELOPMENT.md#github-自动发布)。
+> 若宿主机在 JDK 21 下 TLSv1.3 访问 Google Maven / Maven Central 发生连接重置，可为 `./gradlew` 附加 `-Dhttps.protocols=TLSv1.2 -Djdk.tls.client.protocols=TLSv1.2`。
 
-[插件 API 与能力矩阵](docs/PLUGIN_API.md) · [TypeScript 接口](docs/plugin-api.d.ts) · [开发指南](docs/DEVELOPMENT.md) · [架构](docs/ARCHITECTURE.md) · [贡献](CONTRIBUTING.md)
+---
+
+## 文档索引
+
+- [独立发布、签名、更新渠道与上游同步策略](docs/aura/RELEASE-AND-SYNC.md)
+- [飞牛音乐接入审查与约束说明](docs/aura/FNMUSIC-AUDIT.md)
+- [Aura PCM DSP 工程与测试记录](docs/aura/DSP-ENGINE.md)
+- [原生音频链路、能力矩阵与真机验收脚本](docs/aura/NATIVE-AUDIO.md)
+- [电视音频工作台使用与边界说明](docs/AURA-TV-AUDIO.md)
+- [安装与快速验证指南](docs/aura/INSTALL.zh.md)
+- [手机遥控使用说明](docs/PHONE-REMOTE.zh-CN.md)
+
+---
 
 ## 许可与致谢
 
-客户端采用 [MIT](LICENSE)。感谢 [MusicFree](https://github.com/maotoumao/MusicFree) 的插件协议与生态，以及 Compose for TV、Media3 等开源项目；也感谢 [@hebijunge](https://github.com/hebijunge) 在插件兼容性验证及 Prism 扩展能力（热搜、MV、扫码登录、账号信息等）联调中的快速响应与支持；歌词兜底能力来自 [LRCLIB](https://lrclib.net/)、[酷狗音乐](https://www.kugou.com/)、[网易云音乐](https://music.163.com/) 的公开接口。第三方依赖保留各自的版权与许可，参见 [依赖声明](app/src/main/assets/THIRD_PARTY_NOTICES.txt)。
-
+- 主工程沿用上游 [MIT License](LICENSE)，保留原版版权归属与致谢声明（[shellvon/prismaura-tv](https://github.com/shellvon/prismaura-tv)、[MusicFree](https://github.com/maotoumao/MusicFree)、Compose for TV、AndroidX Media3 等）。
+- 飞牛音乐签名适配保留 [seasonyuu/FnMusic](https://github.com/seasonyuu/FnMusic) 的 Apache-2.0 署名与许可文件（见 `app/src/main/assets/licenses/FnMusic-Apache-2.0.txt` 与 `FnMusic-NOTICE.txt`）。
+- 其他第三方开源许可声明见 `app/src/main/assets/THIRD_PARTY_NOTICES.txt`。

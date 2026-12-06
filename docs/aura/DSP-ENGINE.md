@@ -10,8 +10,8 @@
 - `WavImpulse.read` 只接受标准未压缩 RIFF/WAVE PCM16/24/32、IEEE float32，1/2 声道、8–384 kHz、最多 1 MiB/32768 源帧。**这只用于校正脉冲**，不是音乐软件解码器。单声道 IR 可应用到立体声，两声道 IR 独立处理 L/R；多声道布局拒绝 FIR。声道映射/极性/独立电平可用于最多 32 声道 PCM，立体声平衡、合成单声道和 Crossfeed 不改多声道内容。
 - FIR 为 128 taps 时域头 + 256 点 FFT 的分块尾部，没有额外的块等待延时；IR 本身的相位/延时仍存在。可显式 trim 源帧补偿已知延时；不盲猜群延时。IR 与音频采样率不同时仅对 IR 做有界窗化 sinc 转换；音乐 PCM 采样率不变。48 kHz 默认 8192 taps 上限，高采样率下按预算缩短允许的上限（不会静默截断 IR）。已有 FIR 在格式切换时不支持的原因通过 `meters().firReason` 返回；当前路由过载时连续三个约 250 ms 窗 >70% PCM 时间预算才平滑淡出 FIR，其余处理保留。没有向正常文件尾后添加混响尾音。
 - Track/Album ReplayGain：读取已有元数据，不做响度扫描，不将缺失的 album tag 默认为逐曲校正。存在合法 peak tag 时，防削波限制 ReplayGain 增益；后续 EQ/IR 仍会改变幅度。可选独立前级、声道平衡/极性/交换/增益、Crossfeed、零前瞻联动峰值限幅、带 attack/release 的联动压缩。默认不启用任何增强。
-- 实时配置交叉淡化 20 ms，音频回调不做文件/网络访问、每样本不分配对象；准备好新参数后原子交接，不在控制线程上突变滤波系数。PCM16 和 float 输入保持相同编码输出；高分辨率输入不会被本模块标记为未损失传输。具体 Media3 sink 若先转换成 16-bit，只能展示实际 16-bit。
-- `meters()` 的 peak/RMS 为最近一个 PCM 缓冲的采样读数，不是 true peak；超限样本计数自 flush 起累计。可按需调用 `spectrumDb(8..64)` 获第一声道 2048 帧 Hann 窗对数频带（dBFS，未就绪返回空）；不是麦克风声压。启动/暂停/布局切换应区别“无信号”与真实输出已测。
+- 实时配置交叉淡化 20 ms，音频回调不做文件/网络访问、每样本不分配对象；准备好新参数后原子交接，不在控制线程上突变滤波系数。通过 `Float32DspAudioSink` + `AuraAudioProcessor` 接收系统解码出的 8/16/24/32-bit（含 BE）与 Float32 PCM，在 double 域运算后以 `PCM_FLOAT` 送至支持浮点输出的 `DefaultAudioSink`/`AudioTrack`（`AudioProcessingPipeline` 内置 `TrimmingAudioProcessor` 避免二次裁剪；仅在设备 `AudioSink` 明确拒绝 `PCM_FLOAT` 时回退 `PCM 16-bit` 并在诊断里诚实标示）。
+- `meters()` 返回 `pcmEncoding`（DSP 输入）与 `outputPcmEncoding`（DSP 输出），`peak`/`RMS` 为最近一个 PCM 缓冲的采样读数，不是 true peak；超限样本计数自 flush 起累计。可按需调用 `spectrumDb(8..64)` 获第一声道 2048 帧 Hann 窗对数频带（dBFS，未就绪返回空）；不是麦克风声压。启动/暂停/布局切换应区别“无信号”与真实输出已测。
 - 其中某设置是否在 TV/手机入口以及真实系统音轨上生效，须以最终集成报告为准；库里的方法不自动等同于遥控或硬件功能。
 
 ## 可复现验证
