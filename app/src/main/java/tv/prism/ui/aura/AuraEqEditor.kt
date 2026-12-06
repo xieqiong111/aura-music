@@ -67,10 +67,12 @@ private fun DspPreset.Band.changed(t:DspPreset.Type=type,f:Double=hz,g:Double=ga
         if(b!=null) SettingsRow("移除本段",onActivate={removeBand=true}){Value("移除")}
     }
     SettingsCard("图示均衡器","加载后取代现有 EQ，不串联") {
-        SettingsRow("GEQ 分段数") {listOf(10,15,31).forEach { n->SettingsChip("$n 段",geqCount==n,{geqCount=n}) }}
+        SettingsRow("GEQ 分段数","切换分段数后选择下方预设生效，不影响当前声音。",onActivate={choice="geqCount"}) {Value("$geqCount 段")}
         SettingsRow("加载预设","可在上方逐段微调；切换分段数本身不影响声音。",onActivate={choice="shape"}) {Value("选择")}
     }
     when(choice) {
+        "geqCount"->ChoicePopup(listOf(10,15,31),listOf(10,15,31).indexOf(geqCount).coerceAtLeast(0),{"$it 段"},
+            {choice=""},{geqCount=it;choice=""},icon={})
         "band"->ChoicePopup(p.bands.indices.toList(),i,{n->"第 ${n+1} 段  ·  ${one(p.bands[n].hz)} Hz  ·  ${one(p.bands[n].gainDb)} dB"},
             {choice=""},{idx=it;choice=""},icon={})
         "filter"->ChoicePopup(fLabels.keys.toList(),fLabels.keys.indexOf(b?.type),{fLabels[it]?:it.name},

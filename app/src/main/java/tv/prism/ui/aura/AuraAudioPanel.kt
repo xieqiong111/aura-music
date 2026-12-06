@@ -3,8 +3,10 @@ package tv.prism.ui.aura
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +54,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
     var deleteName by remember { mutableStateOf<String?>(null) }
     var names by remember { mutableStateOf(AuraPanelIo.names(this@AuraAudioPanel)) }
     var selectedName by remember { mutableStateOf<String?>(null) }
+    var replayChoiceOpen by remember { mutableStateOf(false) }
     var pickIr by rememberSaveable { mutableStateOf(false) }
     val mode=snap?.getString("mode","") ?: ""
     val route=snap?.getString("routeLabel")
@@ -70,7 +73,7 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                     if(!busy && start==generation) snap=Bundle(result).apply { putString("uiTrackId",ctl.currentMediaItem?.mediaId) }
                 } catch(e:CancellationException){ throw e }
                   catch(_:Exception){ if(!busy && start==generation) snap=null }
-                delay(1100)
+                delay(if (section == 3) 1000L else 2500L)
             }
         }
     }
@@ -117,8 +120,15 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
             chips.forEachIndexed { i,label -> SettingsButton(label,{section=i},if(i==0)Modifier.focusRequester(firstFocus) else Modifier,primary=section==i) }
         }
         if(notice.isNotBlank()) Hint(notice)
-        key(section) { Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(rememberScrollState()),
-            verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        val revealSpec = rememberEdgeBringIntoViewSpec(12.dp)
+        Box(Modifier.fillMaxWidth().weight(1f,fill=false)) {
+            @OptIn(ExperimentalFoundationApi::class)
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides revealSpec,
+                LocalFocusRevealInScroll provides true,
+            ) {
+                key(section) { Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement=Arrangement.spacedBy(10.dp)) {
             if(snap==null) {
                 Hint("正在等待播放服务。没有可确认的输出数据；设置未生效。")
             } else when(section) {
@@ -136,8 +146,8 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                     }
                     SettingsCard("ReplayGain","使用音轨已有标签") {
                         val active=snap?.getString("replayMode","OFF")?:"OFF"
-                        SettingsRow("响度策略","专辑模式保留同一张专辑各曲之间的相对响度。") {
-                            replayLabels.forEach{(v,title)->SettingsChip(title,active==v,{if(v=="OFF") send(changes("replayMode" to v)) else dsp(changes("replayMode" to v))})}
+                        SettingsRow("响度策略","专辑模式保留同一张专辑各曲之间的相对响度。",onActivate={replayChoiceOpen=true}) {
+                            ChipValue(replayLabels[active] ?: active)
                         }
                     }
                     PcmOptions(snap?.getString("effectsJson"),snap?.getInt("dspChannels",0)?:0,::dsp)
@@ -185,6 +195,23 @@ internal fun MainActivity.AuraAudioPanel(onClose:()->Unit) {
                 }
             }
         }}
+        }
+        }
+    }
+    if(replayChoiceOpen) {
+        val active = snap?.getString("replayMode","OFF") ?: "OFF"
+        val keys = replayLabels.keys.toList()
+        ChoicePopup(
+            options = keys,
+            selectedIndex = keys.indexOf(active).coerceAtLeast(0),
+            label = { replayLabels[it] ?: it },
+            onDismiss = { replayChoiceOpen = false },
+            onSelect = { v ->
+                replayChoiceOpen = false
+                if (v == "OFF") send(changes("replayMode" to v)) else dsp(changes("replayMode" to v))
+            },
+            icon = {}
+        )
     }
     pending?.let { p->
         PrismConfirmDialog("切换至 PCM DSP？","此操作会改用系统解码后的 PCM，停止不兼容的直通和 Offload。不会把 PCM 标记为 Atmos 或 DTS:X 直通。",

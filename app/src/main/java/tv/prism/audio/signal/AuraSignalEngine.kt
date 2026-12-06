@@ -4,10 +4,13 @@ package tv.prism.audio.signal
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioRouting
 import android.media.AudioTrack
 import android.media.MediaCodecList
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -51,6 +54,8 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     @Volatile private var sinkInput: Format? = null
     @Volatile private var dspOutputFormat: Format? = null
     @Volatile private var dspFloatActive: Boolean = false
+    @Volatile private var routingListener: Any? = null
+    @Volatile var onRoutingEvent: (() -> Unit)? = null
     private val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
 
     init { apply(initial, impulse) }
@@ -73,8 +78,11 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                 .setAudioTrackProvider { cfg, a, id, ctx ->
                     // Media3 still creates/owns/releases the AudioTrack. We only retain a weak handle.
-                    DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(cfg, a, id, ctx).also {
-                        track=WeakReference(it); output=cfg
+                    detachRoutingListener(track.get())
+                    DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(cfg, a, id, ctx).also { created ->
+                        track = WeakReference(created)
+                        output = cfg
+                        attachRoutingListener(created)
                     }
                 }
             val inner = builder.build()
@@ -156,6 +164,28 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     }
     private fun audioFormats(t:Tracks):List<Format> = t.groups.filter { it.type==C.TRACK_TYPE_AUDIO && it.isSelected }
         .flatMap { g -> (0 until g.length).filter { g.isTrackSelected(it) }.map { g.getTrackFormat(it) } }
+    fun release() {
+        detachRoutingListener(track.get())
+        track.clear()
+        onRoutingEvent = null
+    }
+    private fun attachRoutingListener(audioTrack: AudioTrack) {
+        if (Build.VERSION.SDK_INT < 24) return
+        val listener = AudioRouting.OnRoutingChangedListener {
+            onRoutingEvent?.invoke()
+        }
+        routingListener = listener
+        runCatching {
+            audioTrack.addOnRoutingChangedListener(listener, Handler(Looper.getMainLooper()))
+        }
+    }
+    private fun detachRoutingListener(audioTrack: AudioTrack?) {
+        val prev = routingListener ?: return
+        routingListener = null
+        if (Build.VERSION.SDK_INT >= 24 && audioTrack != null && prev is AudioRouting.OnRoutingChangedListener) {
+            runCatching { audioTrack.removeOnRoutingChangedListener(prev) }
+        }
+    }
     fun routed():AudioDeviceInfo?=runCatching { track.get()?.takeIf { it.state==AudioTrack.STATE_INITIALIZED && it.playState==AudioTrack.PLAYSTATE_PLAYING }?.routedDevice }.getOrNull()
         ?: runCatching {
             if (Build.VERSION.SDK_INT >= 28) track.get()?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }?.routedDevice else null

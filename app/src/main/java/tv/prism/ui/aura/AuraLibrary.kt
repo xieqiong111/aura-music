@@ -1,6 +1,8 @@
 package tv.prism.ui.aura
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -99,6 +101,12 @@ internal fun MainActivity.AuraLibraryPage(entry: Modifier) {
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(loc,manage,server) { listState.scrollToItem(0) }
+    val revealSpec = rememberEdgeBringIntoViewSpec(12.dp)
+    @OptIn(ExperimentalFoundationApi::class)
+    CompositionLocalProvider(
+        LocalBringIntoViewSpec provides revealSpec,
+        LocalFocusRevealInScroll provides true,
+    ) {
     LazyColumn(Modifier.fillMaxSize(),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp),
         contentPadding=PaddingValues(bottom=26.dp)) {
         item { PrismPageHead("飞牛音乐") }
@@ -243,5 +251,6 @@ internal fun MainActivity.AuraLibraryPage(entry: Modifier) {
             else if(tracks.isEmpty() && groups.isEmpty() && problem.isBlank()) item{Text("这一页没有内容。",color=c.muted)}
             if(more && !loading) item {PrismAction("加载下一页",{ batch++ })}
         }
+    }
     }
 }

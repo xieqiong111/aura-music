@@ -3,6 +3,9 @@ package tv.prism.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +14,7 @@ import tv.prism.audio.signal.AuraCommands
 import tv.prism.audio.signal.AuraSettings
 import tv.prism.audio.signal.AuraMode
 import tv.prism.audio.signal.AuraSignalEngine
+import tv.prism.audio.signal.RouteSwitchCoordinator
 import tv.prism.audio.dsp.WavImpulse
 import java.util.concurrent.Executors
 import tv.prism.MainActivity
@@ -315,6 +319,10 @@ class PlaybackService : MediaSessionService() {
     private val auraHandler = Handler(Looper.getMainLooper())
     private val auraValidation = Executors.newSingleThreadExecutor()
     private var auraClosed = false
+    private var audioManagerRef: AudioManager? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var routeCoordinator: RouteSwitchCoordinator? = null
+    private var activeEngineRef: AuraSignalEngine? = null
     override fun onCreate() {
         super.onCreate()
         mediaSourceFactory = PrismMediaSourceFactory(this)
@@ -322,6 +330,7 @@ class PlaybackService : MediaSessionService() {
         // The route is not known before playback. Never apply a previous device's DSP blindly.
         val boot = AuraSettings()
         var engine = AuraSignalEngine(this, boot, null)
+        activeEngineRef = engine
         fun makeEnginePlayer(e: AuraSignalEngine) = ExoPlayer.Builder(this, e.rendererFactory())
             .setMediaSourceFactory(mediaSourceFactory)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -433,7 +442,9 @@ class PlaybackService : MediaSessionService() {
             // Recreate only the playback engine, not the MediaSession; controllers stay attached.
             // Stopping alone would leave renderer format/bitstream capability decisions cached.
             val old = player
+            val oldEngine = engine
             val nextEngine = AuraSignalEngine(this, next, ir)
+            nextEngine.onRoutingEvent = oldEngine.onRoutingEvent
             val replacement = makeEnginePlayer(nextEngine)
             try {
                 val items = (0 until old.mediaItemCount).map { old.getMediaItemAt(it) }
@@ -449,20 +460,75 @@ class PlaybackService : MediaSessionService() {
                 val wrapper = wrap(replacement)
                 session?.setPlayer(wrapper)
                 old.pause()
-                player = replacement; sessionPlayer = wrapper; engine = nextEngine
+                player = replacement; sessionPlayer = wrapper; engine = nextEngine; activeEngineRef = nextEngine
                 observe(replacement)
                 syncQueueCapabilities()
                 // Release old audio focus/track before asking the replacement to play.
+                oldEngine.release()
                 old.release()
                 if (items.isNotEmpty() && oldWasPrepared) {
                     replacement.prepare(); replacement.playWhenReady = wasReady
                 }
             } catch (failure: RuntimeException) {
-                if (player !== replacement) replacement.release()
+                if (player !== replacement) {
+                    nextEngine.release()
+                    replacement.release()
+                }
                 throw failure
             }
         }
         fun profileKey() = deviceKey?.let { "route_" + it } ?: "default"
+        val coordinator = RouteSwitchCoordinator(
+            debounceMs = RouteSwitchCoordinator.DEFAULT_DEBOUNCE_MS,
+            schedule = { delayMs, task ->
+                val runnable = Runnable(task)
+                auraHandler.postDelayed(runnable, delayMs)
+                RouteSwitchCoordinator.Cancellable { auraHandler.removeCallbacks(runnable) }
+            }
+        ) { settledKey ->
+            if (auraClosed || deviceKey == settledKey) return@RouteSwitchCoordinator
+            deviceKey = settledKey
+            val expected = ++revision
+            val saved = AuraSettings.decode(prefs.getString(profileKey(), null))
+                ?: AuraSettings.decode(prefs.getString("default", null)) ?: AuraSettings()
+            if (saved != engine.config) {
+                auraValidation.execute {
+                    val prepared = runCatching {
+                        saved to (if (saved.mode == AuraMode.DSP) saved.impulse(this@PlaybackService) else null)
+                    }
+                    auraHandler.post {
+                        if (!auraClosed && revision == expected && deviceKey == settledKey) {
+                            val (target, ir) = prepared.getOrElse { AuraSettings() to null }
+                            runCatching { applyConfig(target, ir) }
+                        }
+                    }
+                }
+            }
+        }
+        routeCoordinator = coordinator
+        val inspectRoute: () -> Unit = {
+            if (!auraClosed) {
+                val routed = engine.routed()
+                if (routed != null) {
+                    coordinator.onRouteObserved(engine.profileKey(routed))
+                }
+            }
+        }
+        engine.onRoutingEvent = { auraHandler.post(inspectRoute) }
+        val am = getSystemService(AudioManager::class.java)
+        if (am != null) {
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                    inspectRoute()
+                }
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                    inspectRoute()
+                }
+            }
+            audioManagerRef = am
+            audioDeviceCallback = cb
+            am.registerAudioDeviceCallback(cb, auraHandler)
+        }
         fun submitConfig(args:Bundle):ListenableFuture<SessionResult> {
             val future = SettableFuture.create<SessionResult>()
             if (args.containsKey("abA") || args.containsKey("abB")) {
@@ -510,28 +576,13 @@ class PlaybackService : MediaSessionService() {
                     if(abId!=player.currentMediaItem?.mediaId) clearLoop()
                     else if(player.isPlaying && player.currentPosition>=abB) player.seekTo(abA)
                 }
-                val routed = engine.routed()
-                if (routed != null) {
-                    val observed = engine.profileKey(routed)
-                    if (deviceKey != observed) {
-                        deviceKey = observed
-                        val expected = ++revision
-                        val saved = AuraSettings.decode(prefs.getString(profileKey(),null))
-                            ?: AuraSettings.decode(prefs.getString("default",null)) ?: AuraSettings()
-                        if (saved != engine.config) {
-                            auraValidation.execute {
-                                val prepared = runCatching { saved to (if(saved.mode==AuraMode.DSP) saved.impulse(this@PlaybackService) else null) }
-                                auraHandler.post {
-                                    if (!auraClosed && revision==expected && deviceKey==observed) {
-                                        val (target, ir) = prepared.getOrElse { AuraSettings() to null }
-                                        runCatching { applyConfig(target,ir) }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                inspectRoute()
+                val nextDelay = when {
+                    abId != null && player.isPlaying -> 100L
+                    player.isPlaying -> 3000L
+                    else -> 10000L
                 }
-                auraHandler.postDelayed(this, if (abId!=null && player.isPlaying) 100 else if (player.isPlaying) 850 else 1800)
+                auraHandler.postDelayed(this, nextDelay)
             }
         }
         auraHandler.post(observeRoute)
@@ -628,6 +679,13 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
     override fun onDestroy() {
         auraClosed = true
+        routeCoordinator?.cancel()
+        routeCoordinator = null
+        audioDeviceCallback?.let { cb -> runCatching { audioManagerRef?.unregisterAudioDeviceCallback(cb) } }
+        audioDeviceCallback = null
+        audioManagerRef = null
+        activeEngineRef?.release()
+        activeEngineRef = null
         auraHandler.removeCallbacksAndMessages(null)
         auraValidation.shutdownNow()
         session?.run { player.release(); release() }
