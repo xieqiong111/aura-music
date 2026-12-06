@@ -709,7 +709,7 @@
       <details class="card" id="aura-card">
         <summary class="eyebrow">Aura Music · 飞牛曲库与专业音频</summary>
         <p class="meta">限电视主动开启的可信局域网管理会话。手机不接触 NAS 密码、令牌或播放链接。</p>
-        <div class="nav"><label>分类 <select id="aura-kind" aria-label="飞牛曲库分类"></select></label><button type="button" id="aura-browse">浏览</button></div>
+        <div class="nav"><label>分类 <select id="aura-kind" aria-label="飞牛曲库分类"></select></label><button type="button" id="aura-browse">浏览</button><button type="button" id="aura-browse-refresh">刷新目录</button></div>
         <form id="aura-search"><input id="aura-term" type="search" placeholder="搜索飞牛音乐" maxlength="128" required><button type="submit">搜索</button></form>
         <div class="nav"><button type="button" id="aura-prev">上一页</button><button type="button" id="aura-next">下一页</button><button type="button" id="aura-play">播放本页</button><button type="button" id="aura-create">创建歌单</button></div>
         <p id="aura-page" class="meta"></p><div id="aura-results"></div>
@@ -2791,31 +2791,40 @@
   function auButton(parent,label,cb){var el=document.createElement("button");el.type="button";el.textContent=label;el.addEventListener("click",cb);parent.appendChild(el);}
   function auBrowse(op,params){var n=++auSeq;return au(op,params).then(function(r){if(!r.ok||!r.ref||n!==auSeq)return;auItems=r;var parent=$("aura-results");parent.textContent="";
     $("aura-page").textContent=(auKinds[r.kind]||"子目录")+" · 第 "+r.page+" 页";
-    $("aura-prev").disabled=r.page<=1;$("aura-next").disabled=!r.more;$("aura-play").disabled=!r.songs.length;$("aura-play").textContent=r.kind==="ALBUM_TRACKS"?"播放整张专辑":"播放本页";
+    $("aura-prev").disabled=r.page<=1;$("aura-next").disabled=!r.more;$("aura-play").disabled=!r.songs.length;
+    $("aura-play").textContent=r.kind==="ALBUM_TRACKS"?"播放整张专辑":r.kind==="PLAYLIST_TRACKS"?"播放完整歌单":(r.kind==="ARTIST_TRACKS"||r.kind==="GENRE_TRACKS")?"播放全部分类":"播放本页";
     r.groups.forEach(function(title,i){var row=document.createElement("div");row.className="nav";parent.appendChild(row);
       auButton(row,title,function(){auBrowse("open",{ref:r.ref,index:i});});
       if(r.kind==="PLAYLISTS"){
-        auButton(row,"改名",function(){var name=window.prompt("歌单新名称",title);if(name&&name.trim())au("renamePlaylist",{ref:r.ref,index:i,name:name.trim()}).then(function(x){if(x.ok)$("aura-browse").click();});});
-        auButton(row,"删除歌单",function(){if(window.confirm("删除飞牛歌单「"+title+"」？不会删除音乐文件。"))au("deletePlaylist",{ref:r.ref,index:i,confirm:true}).then(function(x){if(x.ok)$("aura-browse").click();});});
+        auButton(row,"改名",function(){var name=window.prompt("歌单新名称",title);if(name&&name.trim())au("renamePlaylist",{ref:r.ref,index:i,name:name.trim()}).then(function(x){if(x.ok)$("aura-browse-refresh").click();});});
+        auButton(row,"删除歌单",function(){if(window.confirm("删除飞牛歌单「"+title+"」？不会删除音乐文件。"))au("deletePlaylist",{ref:r.ref,index:i,confirm:true}).then(function(x){if(x.ok)$("aura-browse-refresh").click();});});
       }});
     r.songs.forEach(function(s,i){var row=document.createElement("div");row.className="card";parent.appendChild(row);
-      var label=document.createElement("p");label.textContent=s.title+" · "+s.artist;row.appendChild(label);
+      var label=document.createElement("p");row.appendChild(label);
+      var favState=r.kind==="FAVORITES"||Boolean(s.fav);
+      function renderSongTitle(){label.textContent=(favState?"★ ":"")+s.title+" · "+s.artist;}
+      renderSongTitle();
       var btns=document.createElement("div");btns.className="nav";row.appendChild(btns);
-      function cmd(op,extra){return au(op,Object.assign({ref:r.ref,index:i},extra||{})).then(function(x){if(x.ok)auStatus("操作已提交："+s.title);});}
+      function cmd(op,extra){return au(op,Object.assign({ref:r.ref,index:i},extra||{})).then(function(x){if(x.ok)auStatus("操作已提交："+s.title);return x;});}
       auButton(btns,"播放",function(){cmd("play");});auButton(btns,"加入队列",function(){cmd("queue");});
-      auButton(btns,r.kind==="FAVORITES"?"取消收藏":"收藏",function(){cmd("favorite",{enabled:r.kind!=="FAVORITES"});});
+      var favBtn=document.createElement("button");favBtn.type="button";
+      function renderFavBtn(){favBtn.textContent=favState?"取消收藏":"收藏";}
+      renderFavBtn();
+      favBtn.addEventListener("click",function(){var next=!favState;cmd("favorite",{enabled:next}).then(function(x){if(x&&x.ok){favState=Boolean(x.fav);s.fav=favState;renderSongTitle();renderFavBtn();}});});
+      btns.appendChild(favBtn);
       auButton(btns,"加到歌单",function(){au("browse",{kind:"PLAYLISTS"}).then(function(p){if(!p.ok||!p.ref)return;
         var selector=document.createElement("select");p.groups.forEach(function(t,j){var o=document.createElement("option");o.value=String(j);o.textContent=t;selector.appendChild(o);});
         if(!p.groups.length){auStatus("没有可选歌单");return;}btns.appendChild(selector);auButton(btns,"加入所选歌单",function(){cmd("addToPlaylist",{playlistRef:p.ref,playlistIndex:Number(selector.value)});});});});
-      if(r.kind==="PLAYLIST_TRACKS")auButton(btns,"移出此歌单",function(){if(window.confirm("仅将此曲目移出歌单？"))cmd("removeFromPlaylist",{confirm:true});});});
+      if(r.kind==="PLAYLIST_TRACKS")auButton(btns,"移出此歌单",function(){if(window.confirm("仅将此曲目移出歌单？"))cmd("removeFromPlaylist",{confirm:true}).then(function(x){if(x&&x.ok)auBrowse("page",{ref:r.ref,step:0,refresh:true});});});});
   });}
   Object.keys(auKinds).forEach(function(k){var o=document.createElement("option");o.textContent=auKinds[k];o.value=k;$("aura-kind").appendChild(o);});
   $("aura-browse").onclick=function(){auBrowse("browse",{kind:$("aura-kind").value});};
+  $("aura-browse-refresh").onclick=function(){if(auItems&&auItems.ref){auBrowse("page",{ref:auItems.ref,step:0,refresh:true});}else{auBrowse("browse",{kind:$("aura-kind").value,refresh:true});}};
   $("aura-search").onsubmit=function(e){e.preventDefault();auBrowse("browse",{kind:"SEARCH",query:$("aura-term").value});};
   $("aura-prev").onclick=function(){if(auItems)auBrowse("page",{ref:auItems.ref,step:-1});};
   $("aura-next").onclick=function(){if(auItems)auBrowse("page",{ref:auItems.ref,step:1});};
-  $("aura-play").onclick=function(){if(auItems)au(auItems.kind==="ALBUM_TRACKS"?"playAlbum":"playPage",{ref:auItems.ref});};
-  $("aura-create").onclick=function(){var n=window.prompt("新歌单名称");if(n&&n.trim())au("createPlaylist",{name:n.trim()}).then(function(x){if(x.ok){$("aura-kind").value="PLAYLISTS";$("aura-browse").click();}});};
+  $("aura-play").onclick=function(){if(!auItems)return;var k=auItems.kind;au(k==="ALBUM_TRACKS"?"playAlbum":k==="PLAYLIST_TRACKS"?"playPlaylist":(k==="ARTIST_TRACKS"||k==="GENRE_TRACKS")?"playAlbum":"playPage",{ref:auItems.ref});};
+  $("aura-create").onclick=function(){var n=window.prompt("新歌单名称");if(n&&n.trim())au("createPlaylist",{name:n.trim()}).then(function(x){if(x.ok){$("aura-kind").value="PLAYLISTS";$("aura-browse-refresh").click();}});};
   function auAudio(userAction){if(auDiagBusy||preview)return;auDiagBusy=true;auLastSync=Date.now();au("audio").then(function(r){
     if(r.ok){var last=auKnownMode;auKnownMode=r.mode||"";$("aura-diag").textContent=(r.text||"未知")+"\n播放器音量："+r.volume+"%";
       if(last!==auKnownMode||userAction)$("aura-mode").value=auKnownMode;

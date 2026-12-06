@@ -76,6 +76,18 @@ fun main() {
         test("cross-origin cleartext temporary URL rejected before requesting it") {
             check(runCatching {w.media(w.request(base.resolve("downgrade")!!),base,"session",false,null).close()}.exceptionOrNull()?.message?.contains("HTTPS")==true)
         }
+        test("HTTP 503 classified as transient retryable failure unlike 401 and business errors") {
+            val attempts=AtomicInteger()
+            val data=w.readWithRetry(2) {
+                val n=attempts.incrementAndGet()
+                if(n<2) throw FnHttpException(503)
+                JSONObject().put("retried",n)
+            }
+            check(attempts.get()==2 && data.getInt("retried")==2)
+            check(!w.isTransientFailure(FnUnauthorized()))
+            check(!w.isTransientFailure(FnHttpException(404)))
+            check(!w.isTransientFailure(FnApiException("飞牛业务错误 9007")))
+        }
     } finally {mock.stop(0);w.client.dispatcher.executorService.shutdown();w.client.connectionPool.evictAll()}
     println("$passed passed")
 }

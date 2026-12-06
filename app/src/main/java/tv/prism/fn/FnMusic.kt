@@ -2,6 +2,9 @@ package tv.prism.fn
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
@@ -13,30 +16,67 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-data class FnServer(val id:String,val label:String,val address:String)
+data class FnServer(val id:String,val label:String,val address:String,val username:String="")
 enum class FnKind { TRACKS, ALBUMS, ARTISTS, ALBUM_ARTISTS, PLAYLISTS, FOLDERS, GENRES, FAVORITES, RECENT_ADDED, RECENT_PLAYED, MOST_PLAYED, SEARCH, RANDOM, ALBUM_TRACKS, ARTIST_TRACKS, PLAYLIST_TRACKS, FOLDER_CONTENT, GENRE_TRACKS, ALBUM_ARTIST_TRACKS }
 data class FnGroup(val id:String,val name:String,val next:FnKind,val artwork:String="")
 data class FnPage(val tracks:List<Song> = emptyList(), val groups:List<FnGroup> = emptyList(),val hasMore:Boolean=false)
 
-class FnMusic private constructor(context:Context) {
-    private val app=context.applicationContext
-    private val vault=FnVault(app)
-    init { Thread({runCatching {
-            val limits=vault.access { root-> root.keys().asSequence().mapNotNull { key-> root.optJSONObject(key)?.let {key to it.optInt("cacheMiB",0)} }.toMap() }
-            FnCaches.cleanOrphans(app,limits)
-        }}, "aura-fn-cache-sweep").start() }
+class FnMusic private constructor(
+    private val vault: FnProfileStore,
+    private val wire: FnWire = FnWire(),
+    private val metadataCache: FnMetadataCache = FnMetadataCache(),
+    private val onPurgeCache: (String) -> Unit = {},
+    private val onCleanOrphans: ((Map<String, Int>) -> Unit)? = null
+) {
+    internal constructor(
+        store: FnProfileStore,
+        wire: FnWire = FnWire(),
+        metadataCache: FnMetadataCache = FnMetadataCache(),
+        onPurgeCache: (String) -> Unit = {}
+    ) : this(store, wire, metadataCache, onPurgeCache, null)
+
+    init {
+        val cleaner = onCleanOrphans
+        if (cleaner != null) {
+            Thread({
+                runCatching {
+                    val limits = vault.access { root ->
+                        root.keys().asSequence().mapNotNull { key ->
+                            root.optJSONObject(key)?.let { key to it.optInt("cacheMiB", 0) }
+                        }.toMap()
+                    }
+                    cleaner(limits)
+                }
+            }, "aura-fn-cache-sweep").start()
+        }
+    }
     fun cacheLimitMiB(serverId:String):Int = vault.access { it.optJSONObject(serverId)?.optInt("cacheMiB",0) ?: 0 }
     fun setCacheLimitMiB(serverId:String,value:Int) {
         require(value in listOf(0,64,256,512));vault.access(true) {it.getJSONObject(serverId).put("cacheMiB",value)}
-        if(value==0) Thread({runCatching {FnCaches.purge(app,serverId)}},"aura-fn-cache-purge").start()
+        if(value==0) Thread({onPurgeCache(serverId)},"aura-fn-cache-purge").start()
     }
-    private val wire=FnWire()
     private val sessions=ConcurrentHashMap<String,Any>()
+    private val favoriteOverrides=ConcurrentHashMap<String,Boolean>()
+    private val _mutationVersion=MutableStateFlow(0L)
+    val mutationVersion:StateFlow<Long> = _mutationVersion.asStateFlow()
+    private fun bumpMutation() { _mutationVersion.value = _mutationVersion.value + 1L }
     private fun snapshot(id:String):JSONObject=vault.access { it.optJSONObject(id) ?: throw IOException("服务器已移除") }
     val activeId:String? get()=vault.access { it.optString("active").ifEmpty { null } }
-    fun servers():List<FnServer> = vault.access { s->s.keys().asSequence().mapNotNull { id->s.optJSONObject(id)?.let { FnServer(id,it.getString("label"),it.getString("input")) } }.sortedBy { it.label }.toList() }
-    fun select(id:String) { vault.access(true) { require(it.has(id) && it.optJSONObject(id)!=null); it.put("active",id) } }
-    fun remove(id:String) { vault.access(true) { it.remove(id); if(it.optString("active")==id) { it.remove("active"); it.keys().asSequence().firstOrNull { k->it.optJSONObject(k)!=null }?.let { next->it.put("active",next) } } }; sessions.remove(id);Thread({runCatching {FnCaches.purge(app,id)}},"aura-fn-cache-remove").start() }
+    fun servers():List<FnServer> = vault.access { s->s.keys().asSequence().mapNotNull { id->s.optJSONObject(id)?.let { FnServer(id,it.getString("label"),it.getString("input"),it.optString("username")) } }.sortedBy { it.label }.toList() }
+    fun select(id:String) { vault.access(true) { require(it.has(id) && it.optJSONObject(id)!=null); it.put("active",id) }; bumpMutation() }
+    fun remove(id:String) {
+        vault.access(true) {
+            it.remove(id)
+            if(it.optString("active")==id) {
+                it.remove("active")
+                it.keys().asSequence().firstOrNull { k->it.optJSONObject(k)!=null }?.let { next->it.put("active",next) }
+            }
+        }
+        sessions.remove(id)
+        metadataCache.invalidateServer(id)
+        bumpMutation()
+        Thread({onPurgeCache(id)},"aura-fn-cache-remove").start()
+    }
     private fun login(s:JSONObject) {
         val data=JSONObject().put("username",s.getString("username")).put("password",s.getString("digest")).put("deviceId",s.getString("device"))
         val url=wire.api(s.getString("base").toHttpUrl(),"user/password-login")
@@ -56,7 +96,41 @@ class FnMusic private constructor(context:Context) {
         login(saved)
         wire.json(wire.request(wire.api(base,"user/me"),token=saved.getString("token"),relay=mode))
         vault.access(true) { it.put(id,saved).put("active",id) }
-        FnServer(id,saved.getString("label"),input.toString())
+        bumpMutation()
+        FnServer(id,saved.getString("label"),input.toString(),saved.getString("username"))
+    }
+    suspend fun updateServer(
+        id: String,
+        label: String,
+        address: String,
+        username: String,
+        password: String? = null,
+        allowPrivateHttp: Boolean = false
+    ): FnServer = withContext(Dispatchers.IO) {
+        require(username.trim().isNotEmpty() && username.length <= 512)
+        if (!password.isNullOrEmpty()) require(password.length <= 4096)
+        val existing = snapshot(id)
+        val input = wire.input(address, allowPrivateHttp)
+        val (base, mode) = wire.endpoint(input)
+        val digest = if (!password.isNullOrEmpty()) password.sha256() else existing.getString("digest")
+        val updated = JSONObject()
+            .put("label", label.trim().take(100).ifEmpty { input.host })
+            .put("input", input.toString())
+            .put("username", username.trim())
+            .put("digest", digest)
+            .put("device", existing.optString("device").ifBlank { UUID.randomUUID().toString().replace("-", "") })
+            .put("base", base.toString())
+            .put("relay", mode)
+            .put("cacheMiB", existing.optInt("cacheMiB", 0))
+        login(updated)
+        wire.json(wire.request(wire.api(base, "user/me"), token = updated.getString("token"), relay = mode))
+        vault.access(true) { all ->
+            if (all.optJSONObject(id) == null) throw IOException("服务器已移除")
+            all.put(id, updated)
+        }
+        metadataCache.invalidateServer(id)
+        bumpMutation()
+        FnServer(id, updated.getString("label"), input.toString(), updated.getString("username"))
     }
     // Rotate by authenticated re-login (no documented refresh-token endpoint). Never replay a mutation.
     private fun recover(id:String,old:String):JSONObject = synchronized(sessions.getOrPut(id){Any()}) {
@@ -71,7 +145,21 @@ class FnMusic private constructor(context:Context) {
     internal fun api(id:String,path:String,p:Map<String,String> = emptyMap(),body:JSONObject?=null):JSONObject {
         var s=snapshot(id)
         fun once()=wire.json(wire.request(wire.api(s.getString("base").toHttpUrl(),path,p),body,s.getString("token"),s.optBoolean("relay")))
-        return try { once() } catch(e:FnUnauthorized) { s=recover(id,s.getString("token")); if(body!=null) throw IOException("会话已恢复；为防重复操作，请手动重试"); once() }
+        fun readOnce()=wire.readWithRetry { once() }
+        return try {
+            if (body == null) readOnce() else once()
+        } catch(e:FnUnauthorized) {
+            s=recover(id,s.getString("token"))
+            if(body!=null) throw IOException("会话已恢复；为防重复操作，请手动重试")
+            readOnce()
+        } catch (e: IOException) {
+            if (body == null && wire.isTransientFailure(e) && s.getString("input").toHttpUrl().host == "fnos.net") {
+                s = recover(id, s.getString("token"))
+                readOnce()
+            } else {
+                throw e
+            }
+        }
     }
     internal fun openResource(id:String,item:String,cover:Boolean,range:String?=null):Response {
         require(item.isNotBlank() && item.length<=2048); var s=snapshot(id)
@@ -82,13 +170,74 @@ class FnMusic private constructor(context:Context) {
             val request=wire.request(wire.api(base,path,p),token=token,relay=relay,range=range)
             return if(cover) wire.raw(request) else wire.media(request,base,token,relay,range)
         }
-        val r=once()
-        if(r.code!=401) return r
+        val r = try {
+            once()
+        } catch (e: IOException) {
+            if (s.getString("input").toHttpUrl().host == "fnos.net") {
+                s = recover(id, s.getString("token"))
+                return once()
+            }
+            throw e
+        }
+        if(r.code != 401 && r.code !in setOf(502, 503, 504)) return r
         r.close(); s=recover(id,s.getString("token")); return once()
     }
-    suspend fun browse(kind:FnKind,page:Int=1,query:String="",parent:String=""):FnPage = withContext(Dispatchers.IO) {
+    suspend fun browse(kind:FnKind,page:Int=1,query:String="",parent:String="",forceRefresh:Boolean=false):FnPage = withContext(Dispatchers.IO) {
         val id=activeId ?: throw IOException("请先连接飞牛音乐"); require(page in 1..100000 && query.length<=512 && parent.length<=4096)
-        browsePage(id,kind,page,query,parent)
+        val result = if (!forceRefresh) {
+            metadataCache.get(id, kind, page, query, parent) ?: browsePage(id, kind, page, query, parent).also {
+                metadataCache.put(id, kind, page, query, parent, it)
+            }
+        } else {
+            browsePage(id, kind, page, query, parent).also {
+                metadataCache.put(id, kind, page, query, parent, it)
+            }
+        }
+        applyFavoriteOverrides(result)
+    }
+    private fun applyFavoriteOverrides(page: FnPage): FnPage {
+        page.tracks.forEach { song ->
+            val key = favoriteKey(song)
+            favoriteOverrides[key]?.let { song.data.put("fnFavorite", it) }
+        }
+        return page
+    }
+    private fun favoriteKey(song: Song): String = "${song.data.s("fnServer")}:${song.data.s("fnGuid")}"
+    fun isFavorite(song: Song): Boolean {
+        val key = favoriteKey(song)
+        return favoriteOverrides[key] ?: song.data.optBoolean("fnFavorite")
+    }
+    fun clearCatalogCache(serverId: String? = activeId) {
+        if (serverId.isNullOrBlank()) metadataCache.clearAll() else metadataCache.invalidateServer(serverId)
+        bumpMutation()
+    }
+    fun metadataCacheEntries(serverId: String? = activeId): Int = metadataCache.entryCount(serverId)
+    suspend fun collectAllTracks(
+        kind: FnKind,
+        parent: String = "",
+        query: String = "",
+        forceRefresh: Boolean = false,
+        onProgress: ((loadedPages: Int, loadedTracks: Int) -> Unit)? = null
+    ): List<Song> = withContext(Dispatchers.IO) {
+        require(kind in COLLECTABLE_TRACK_KINDS) { "此分类不支持整批收集曲目" }
+        val collected = linkedMapOf<String, Song>()
+        var page = 1
+        while (page <= MAX_COLLECT_PAGES) {
+            val pageResult = browse(kind, page, query, parent, forceRefresh)
+            if (pageResult.tracks.isEmpty() && pageResult.hasMore) {
+                throw IOException("分页数据异常：更多页标志为真但本页无曲目")
+            }
+            for (song in pageResult.tracks) {
+                collected[song.key] = song
+                if (collected.size > MAX_COLLECT_TRACKS) {
+                    throw IOException("曲目总数超过 $MAX_COLLECT_TRACKS 首上限，请分页浏览")
+                }
+            }
+            onProgress?.invoke(page, collected.size)
+            if (!pageResult.hasMore) return@withContext collected.values.toList()
+            page++
+        }
+        throw IOException("曲目总数超过 $MAX_COLLECT_PAGES 页上限，请分页浏览")
     }
     internal suspend fun lyricParts(song:Song):FnLyric? = withContext(Dispatchers.IO) {
         val (id,guid)=origin(song)
@@ -122,7 +271,12 @@ class FnMusic private constructor(context:Context) {
         return mediaSource(song)
     }
     suspend fun favorite(song:Song,enabled:Boolean):Unit = withContext(Dispatchers.IO) {
-        val (id,guid)=origin(song); api(id,if(enabled) "favorite-track/create" else "favorite-track/delete",body=JSONObject().put("trackGUID",guid)); Unit
+        val (id,guid)=origin(song); api(id,if(enabled) "favorite-track/create" else "favorite-track/delete",body=JSONObject().put("trackGUID",guid))
+        favoriteOverrides["$id:$guid"] = enabled
+        song.data.put("fnFavorite", enabled)
+        metadataCache.invalidateKinds(id, FnKind.FAVORITES)
+        bumpMutation()
+        Unit
     }
     suspend fun createPlaylist(name:String) = playlistEdit("create",name=name)
     suspend fun renamePlaylist(id:String,name:String) = playlistEdit("edit",id,name)
@@ -131,11 +285,17 @@ class FnMusic private constructor(context:Context) {
         val server=activeId ?: throw IOException("未连接"); val body=JSONObject()
         if(action!="create") { require(playlist.isNotBlank()); body.put("guid",playlist) }
         if(action!="delete") { require(name.trim().isNotEmpty() && name.length<=255); body.put("name",name.trim()) }
-        api(server,"playlist/$action",body=body); Unit
+        api(server,"playlist/$action",body=body)
+        metadataCache.invalidateKinds(server, FnKind.PLAYLISTS, FnKind.PLAYLIST_TRACKS)
+        bumpMutation()
+        Unit
     }
     suspend fun playlistTrack(id:String,song:Song,add:Boolean):Unit = withContext(Dispatchers.IO) {
         val (server,guid)=origin(song); require(id.isNotBlank() && server==activeId) { "歌曲与歌单服务器不同" }
-        api(server,if(add) "playlist/add-track" else "playlist/remove-track",body=JSONObject().put("guid",id).put("trackGUIDs",JSONArray().put(guid))); Unit
+        api(server,if(add) "playlist/add-track" else "playlist/remove-track",body=JSONObject().put("guid",id).put("trackGUIDs",JSONArray().put(guid)))
+        metadataCache.invalidateKinds(server, FnKind.PLAYLIST_TRACKS)
+        bumpMutation()
+        Unit
     }
     suspend fun reportPlayed(song:Song):Unit=withContext(Dispatchers.IO) {
         val (id,guid)=origin(song)
@@ -145,8 +305,29 @@ class FnMusic private constructor(context:Context) {
     companion object {
         const val ID="aura-fnmusic"
         internal const val HOST="aura-fnmusic.invalid"
+        const val MAX_COLLECT_PAGES = 50
+        const val MAX_COLLECT_TRACKS = 3000
+        private val COLLECTABLE_TRACK_KINDS = setOf(
+            FnKind.TRACKS,
+            FnKind.RECENT_ADDED,
+            FnKind.FAVORITES,
+            FnKind.RECENT_PLAYED,
+            FnKind.MOST_PLAYED,
+            FnKind.PLAYLIST_TRACKS,
+            FnKind.ARTIST_TRACKS,
+            FnKind.ALBUM_TRACKS,
+            FnKind.GENRE_TRACKS
+        )
         @Volatile private var instance:FnMusic?=null
-        fun get(context:Context):FnMusic=instance ?: synchronized(this) { instance ?: FnMusic(context).also { instance=it } }
+        fun get(context:Context):FnMusic=instance ?: synchronized(this) {
+            instance ?: context.applicationContext.let { app ->
+                FnMusic(
+                    vault = FnVault(app),
+                    onPurgeCache = { id -> runCatching { FnCaches.purge(app, id) } },
+                    onCleanOrphans = { limits -> runCatching { FnCaches.cleanOrphans(app, limits) } }
+                )
+            }.also { instance = it }
+        }
         val plugin:Plugin get()=Plugin(ID,"","",JSONObject().put("platform","飞牛音乐").put("name","飞牛音乐").put("version","1.0.0").put("media",true).put("lyric",true).put("metadataSchema",999).put("search",true).put("albumInfo",true).put("artistWorks",true).put("sheetInfo",true).put("supportedSearchType",JSONArray(listOf("music","album","artist","playlist"))),JSONObject())
         internal fun link(type:String,id:String,guid:String):String = "https://$HOST/".toHttpUrl().newBuilder().addPathSegment(type).addPathSegment(id).addPathSegment(guid).build().toString()
         internal fun origin(song:Song):Pair<String,String> {

@@ -13,8 +13,13 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** Profile storage contract so [FnMusic] can be unit-tested without AndroidKeyStore. */
+internal interface FnProfileStore {
+    fun <T> access(write: Boolean = false, block: (JSONObject) -> T): T
+}
+
 /** noBackupFilesDir; an interprocess lock also guards first-time Android Keystore key creation. */
-internal class FnVault(context: Context) {
+internal class FnVault(context: Context) : FnProfileStore {
     private val directory = File(context.noBackupFilesDir, "aura-fn").apply { mkdirs() }
     private val file = AtomicFile(File(directory, "profiles.v1"))
     private val lock = File(directory, "lock")
@@ -25,7 +30,7 @@ internal class FnVault(context: Context) {
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()); generateKey()
         }
     }
-    fun <T> access(write:Boolean=false, block:(JSONObject)->T):T = synchronized(this) {
+    override fun <T> access(write:Boolean, block:(JSONObject)->T):T = synchronized(this) {
         RandomAccessFile(lock, "rw").use { handle -> handle.channel.lock().use {
             val state = run {
                 val bytes = try { file.readFully() } catch(_:java.io.FileNotFoundException) {null}

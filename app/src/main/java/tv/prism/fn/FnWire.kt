@@ -14,9 +14,17 @@ import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
+internal class FnHttpException(val code: Int, message: String = "飞牛 HTTP $code") : IOException(message)
+internal class FnApiException(message: String) : IOException(message)
+
 /** Only the public client protocol is signed. No interceptors, proxy tracing, body logs or alternative host fallback. */
-internal class FnWire(val client:OkHttpClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-    .retryOnConnectionFailure(false).connectTimeout(10, TimeUnit.SECONDS).readTimeout(25,TimeUnit.SECONDS).build()) {
+internal class FnWire(
+    val client: OkHttpClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).connectTimeout(10, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build(),
+    private val connectEndpointUrl: String = "https://fnos.net/api/v1/fn/con",
+    private val relayUrlFactory: (String) -> HttpUrl = { host -> "https://$host/music/".toHttpUrl() },
+    private val sleeper: (Long) -> Unit = { ms -> Thread.sleep(ms) }
+) {
     private val signer=AuthxSigner()
     fun input(value:String, allowHttp:Boolean):HttpUrl {
         val url=value.trim().toHttpUrl()
@@ -84,14 +92,37 @@ internal class FnWire(val client:OkHttpClient = OkHttpClient.Builder().followRed
         result.close();throw IOException("媒体跳转次数过多")
     }
     fun json(request:Request):JSONObject = raw(request).use { decode(it) }
+    fun readWithRetry(maxRetries: Int = 2, block: () -> JSONObject): JSONObject {
+        var attempt = 0
+        while (true) {
+            try {
+                return block()
+            } catch (e: IOException) {
+                if (attempt >= maxRetries || !isTransientFailure(e)) throw e
+                attempt++
+                try {
+                    sleeper(250L * attempt)
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw e
+                }
+            }
+        }
+    }
+    internal fun isTransientFailure(e: IOException): Boolean = when (e) {
+        is FnUnauthorized -> false
+        is FnApiException -> false
+        is FnHttpException -> e.code in RETRYABLE_HTTP_CODES
+        else -> true
+    }
     fun decode(r:Response):JSONObject {
         if(r.code==401) throw FnUnauthorized()
-        if(!r.isSuccessful) throw IOException("飞牛 HTTP ${r.code}")
-        val body=r.body ?: throw IOException("服务器没有返回数据")
-        if(body.source().request(4*1024*1024L+1)) throw IOException("接口结果超过 4 MiB；请减小分页")
-        val json=try { JSONObject(body.string()) } catch(_:Exception) {throw IOException("接口未返回飞牛 JSON；请检查反代路径")}
+        if(!r.isSuccessful) throw FnHttpException(r.code)
+        val body=r.body ?: throw FnApiException("服务器没有返回数据")
+        if(body.source().request(4*1024*1024L+1)) throw FnApiException("接口结果超过 4 MiB；请减小分页")
+        val json=try { JSONObject(body.string()) } catch(_:Exception) {throw FnApiException("接口未返回飞牛 JSON；请检查反代路径")}
         val code=json.optInt("code",-1)
-        if(code!=0) throw IOException("飞牛业务错误 $code")
+        if(code!=0) throw FnApiException("飞牛业务错误 $code")
         return json.optJSONObject("data") ?: JSONObject()
     }
     private fun activate(fnId:String,relay:HttpUrl):Boolean {
@@ -117,16 +148,31 @@ internal class FnWire(val client:OkHttpClient = OkHttpClient.Builder().followRed
         val parts=input.pathSegments.filter { it.isNotEmpty() }
         require(parts.size in 1..2 && (parts.size==1 || parts[1]=="music")) { "FN Connect 入口应为 https://fnos.net/FNID/music/" }
         val id=parts.first(); require(id.matches(Regex("[A-Za-z0-9_-]{6,64}"))) { "FN ID 无效" }
-        val location="https://fnos.net/api/v1/fn/con".toHttpUrl(); val payload=JSONObject().put("fnId",id).toString()
+        val location=connectEndpointUrl.toHttpUrl(); val payload=JSONObject().put("fnId",id).toString()
         val now=System.currentTimeMillis().toString(); val nonce=(100000+SecureRandom().nextInt(900000)).toString()
         val signature=listOf(AUTHX_PREFIX,location.encodedPath,nonce,now,payload.md5(),"zIGtkc3dqZnJpd29qZXJqa2w7c").joinToString("_").md5()
         val grave=96.toChar()
-        val response=json(Request.Builder().url(location).post(payload.toRequestBody("application/json".toMediaType())).header("authx","nonce=$nonce&timestamp=$now&sign=$signature").header("fn-sign","trim_connect${grave}$id${grave}$now${grave}anna".sha256()).build())
+        val response=readWithRetry {
+            json(Request.Builder().url(location).post(payload.toRequestBody("application/json".toMediaType())).header("authx","nonce=$nonce&timestamp=$now&sign=$signature").header("fn-sign","trim_connect${grave}$id${grave}$now${grave}anna".sha256()).build())
+        }
         val candidates=response.optJSONArray("fn") ?: throw IOException("未找到中继")
-        val relay=(0 until candidates.length()).map { candidates.optString(it).lowercase() }.firstOrNull {
+        val relays=(0 until candidates.length()).map { candidates.optString(it).lowercase() }.filter {
             it.matches(Regex("[a-z0-9.-]+")) && (it.endsWith(".fnos.net") || it.endsWith(".5ddd.com"))
-        } ?: throw IOException("未找到已知域名范围内的 HTTPS 中继")
-        val url="https://$relay/music/".toHttpUrl(); return url to activate(id,url)
+        }.distinct()
+        if (relays.isEmpty()) throw IOException("未找到已知域名范围内的 HTTPS 中继")
+        var lastError: IOException? = null
+        for (relay in relays) {
+            val url = relayUrlFactory(relay)
+            try {
+                return url to activate(id, url)
+            } catch (e: IOException) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IOException("所有中继节点均不可用")
+    }
+    companion object {
+        private val RETRYABLE_HTTP_CODES = setOf(408, 429, 502, 503, 504)
     }
 }
 internal class FnUnauthorized:IOException("飞牛会话已失效")

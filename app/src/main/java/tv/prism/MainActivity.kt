@@ -2279,9 +2279,9 @@ class MainActivity : ComponentActivity() {
         else lifecycleScope.launch {
             try {
                 if(song.pluginId==tv.prism.fn.FnMusic.ID) {
-                    val enabled=!song.data.optBoolean("fnFavorite")
-                    tv.prism.fn.FnMusic.get(this@MainActivity).favorite(song,enabled)
-                    song.data.put("fnFavorite",enabled)
+                    val fn=tv.prism.fn.FnMusic.get(this@MainActivity)
+                    val enabled=!fn.isFavorite(song)
+                    fn.favorite(song,enabled)
                     if(library.state.value.favorites.any { it.key==song.key }!=enabled) library.toggleFavorite(song)
                 } else library.toggleFavorite(song)
                 onSuccess()

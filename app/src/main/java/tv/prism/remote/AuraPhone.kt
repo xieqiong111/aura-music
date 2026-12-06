@@ -57,7 +57,7 @@ internal class AuraPhone(
                     p.volume=v
                     ok().put("volume", (v*100).toInt()).toString()
                 }
-                "browse","open","page","play","queue","playPage","playAlbum","favorite","createPlaylist",
+                "browse","open","page","play","queue","playPage","playAlbum","playPlaylist","favorite","createPlaylist",
                 "renamePlaylist","deletePlaylist","addToPlaylist","removeFromPlaylist" -> library(client,op,b)
                 else -> fail("未知操作")
             }
@@ -149,9 +149,10 @@ internal class AuraPhone(
                     FnKind.valueOf(type)
                 }
                 "open" -> ref().groups[b.getInt("index")].let{parent=it.first;it.second}
-                else -> ref().let{ val step=b.getInt("step");require(step==1||step== -1);page=it.page+step;require(page in 1..10000);query=it.query;parent=it.parent;it.kind }
+                else -> ref().let{ val step=b.getInt("step");require(step in -1..1);page=it.page+step;require(page in 1..10000);query=it.query;parent=it.parent;it.kind }
             }
-            val pageData=api.browse(kind,page,query,parent)
+            val forceRefresh = b.optBoolean("refresh", false)
+            val pageData=api.browse(kind,page,query,parent,forceRefresh)
             stillCurrent()
             val songs=pageData.tracks.take(200);val groups=pageData.groups.take(200)
             val key=UUID.randomUUID().toString()
@@ -159,7 +160,7 @@ internal class AuraPhone(
             while(refs.size>24) refs.entries.iterator().let{it.next();it.remove()}
             return ok().put("ref",key).put("kind",kind.name).put("page",page).put("more",pageData.hasMore)
                 .put("groups",JSONArray(groups.map{it.name.take(240)}))
-                .put("songs",JSONArray(songs.map{JSONObject().put("title",it.title.take(240)).put("artist",it.artist.take(180)).put("album",it.album.take(180))})).toString()
+                .put("songs",JSONArray(songs.map{JSONObject().put("title",it.title.take(240)).put("artist",it.artist.take(180)).put("album",it.album.take(180)).put("fav",api.isFavorite(it))})).toString()
         }
         if(op=="createPlaylist"){val name=b.getString("name").trim();require(name.length in 1..128);api.createPlaylist(name);return ok().toString()}
         val r=ref()
@@ -167,20 +168,17 @@ internal class AuraPhone(
             "play" -> play(listOf(r.songs[b.getInt("index")]))
             "queue" -> enqueue(r.songs[b.getInt("index")])
             "playPage" -> {require(r.songs.isNotEmpty());play(r.songs)}
-            "playAlbum" -> {
-                require(r.kind==FnKind.ALBUM_TRACKS)
-                // Fetch every album page or refuse; never silently present a truncated queue as a full album.
-                val songs=ArrayList<Song>()
-                var page=1
-                do {
-                    val part=api.browse(r.kind,page,"",r.parent)
-                    stillCurrent();songs+=part.tracks
-                    require(songs.size<=3000 && (!part.hasMore || (part.tracks.isNotEmpty() && page<50)))
-                    page++
-                } while(part.hasMore)
+            "playAlbum","playPlaylist" -> {
+                require(r.kind in setOf(FnKind.ALBUM_TRACKS, FnKind.PLAYLIST_TRACKS, FnKind.ARTIST_TRACKS, FnKind.GENRE_TRACKS))
+                val songs = api.collectAllTracks(r.kind, r.parent, r.query)
+                stillCurrent()
                 require(songs.isNotEmpty());play(songs)
             }
-            "favorite" -> api.favorite(r.songs[b.getInt("index")], b.getBoolean("enabled"))
+            "favorite" -> {
+                val enabled = b.getBoolean("enabled")
+                api.favorite(r.songs[b.getInt("index")], enabled)
+                return ok().put("fav", enabled).toString()
+            }
             "renamePlaylist","deletePlaylist" -> {
                 require(r.kind==FnKind.PLAYLISTS);val (id,next)=r.groups[b.getInt("index")];require(next==FnKind.PLAYLIST_TRACKS)
                 if(op=="renamePlaylist"){val name=b.getString("name").trim();require(name.length in 1..128);api.renamePlaylist(id,name)}
