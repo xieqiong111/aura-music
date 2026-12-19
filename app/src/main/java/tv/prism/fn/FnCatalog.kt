@@ -93,3 +93,55 @@ internal fun FnMusic.browsePage(server:String,kind:FnKind,page:Int,query:String,
         }
     }
 }
+
+internal fun FnMusic.roamBatchSync(
+    server: String,
+    count: Int = 12,
+    excludeKeys: Set<String> = emptySet(),
+): List<Song> {
+    val target = count.coerceIn(1, 30)
+    val collected = linkedMapOf<String, Song>()
+    val maxRounds = ((target + 1) / 2).coerceIn(1, 5)
+    var emptyRounds = 0
+    var lastError: IOException? = null
+    for (round in 0 until maxRounds) {
+        if (collected.size >= target || emptyRounds >= 2) break
+        val addedBefore = collected.size
+        try {
+            val data = api(
+                server,
+                "track/roam-start",
+                mapOf("deviceId" to java.util.UUID.randomUUID().toString().replace("-", "")),
+            )
+            listOfNotNull(data.optJSONObject("current"), data.optJSONObject("next"))
+                .mapNotNull { fnSong(server, it) }
+                .forEach { song ->
+                    if (song.key !in excludeKeys) if (song.key !in collected) collected[song.key] = song
+                }
+        } catch (e: IOException) {
+            lastError = e
+            break
+        }
+        emptyRounds = if (collected.size == addedBefore) emptyRounds + 1 else 0
+    }
+    if (collected.size < target) {
+        val fallbackPool = mutableListOf<Song>()
+        for (kind in listOf(FnKind.RECENT_PLAYED, FnKind.FAVORITES, FnKind.TRACKS)) {
+            if (collected.size + fallbackPool.size >= target * 2) break
+            runCatching { browsePage(server, kind, 1, "", "").tracks }.getOrNull()?.let { fallbackPool += it }
+        }
+        fallbackPool.shuffle()
+        for (song in fallbackPool) {
+            if (collected.size >= target) break
+            if (song.key !in excludeKeys) if (song.key !in collected) collected[song.key] = song
+        }
+        if (collected.isEmpty() && excludeKeys.isNotEmpty()) {
+            for (song in fallbackPool) {
+                if (collected.size >= target) break
+                if (song.key !in collected) collected[song.key] = song
+            }
+        }
+    }
+    if (collected.isEmpty() && lastError != null) throw lastError
+    return collected.values.toList()
+}

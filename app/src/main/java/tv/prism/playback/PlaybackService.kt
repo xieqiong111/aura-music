@@ -329,7 +329,7 @@ internal fun resolveLoadControlProfile(
     LoadControlProfile(
         minBufferMs = 6_000,
         maxBufferMs = 15_000,
-        bufferForPlaybackMs = 1_500,
+        bufferForPlaybackMs = 500,
         bufferForPlaybackAfterRebufferMs = 2_500,
         targetBufferBytes = 6 * 1024 * 1024,
         backBufferMs = 0,
@@ -338,10 +338,11 @@ internal fun resolveLoadControlProfile(
     LoadControlProfile(
         minBufferMs = 12_000,
         maxBufferMs = 30_000,
-        bufferForPlaybackMs = 1_500,
+        bufferForPlaybackMs = 500,
         bufferForPlaybackAfterRebufferMs = 3_000,
         targetBufferBytes = 12 * 1024 * 1024,
-        backBufferMs = 3_000,
+        // Keep one ten-second remote rewind in memory, with room for key release.
+        backBufferMs = 12_000,
     )
 }
 

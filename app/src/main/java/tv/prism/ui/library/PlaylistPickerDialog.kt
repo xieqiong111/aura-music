@@ -26,6 +26,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import tv.prism.MainActivity
+import tv.prism.fn.FnGroup
+import tv.prism.fn.FnKind
+import tv.prism.fn.FnMusic
 import tv.prism.library.LibraryState
 import tv.prism.library.Song
 import tv.prism.ui.widgets.Glyph
@@ -337,5 +340,162 @@ private fun PlaylistPickRow(
             Text(meta, color = c.muted, fontSize = 12.sp, maxLines = 1)
         }
         if (busy) Text("保存中…", color = c.muted, fontSize = 12.sp)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun MainActivity.FnPlaylistPickerPanel(song: Song, onDismiss: () -> Unit) {
+    val c = LocalPrismColors.current
+    val fnRepo = remember { FnMusic.get(applicationContext) }
+    var playlists by remember { mutableStateOf<List<FnGroup>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var pendingId by remember { mutableStateOf("") }
+    var addedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var notice by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var creatingNow by remember { mutableStateOf(false) }
+    val rowFocus = remember(playlists.size) { List(playlists.size) { FocusRequester() } }
+    val newFocus = remember { FocusRequester() }
+    val doneFocus = remember { FocusRequester() }
+
+    LaunchedEffect(song.key) {
+        loading = true
+        try {
+            playlists = fnRepo.browse(FnKind.PLAYLISTS, forceRefresh = true).groups
+            if (playlists.isEmpty()) creating = true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            notice = "飞牛歌单读取失败，请检查连接"
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(loading, creating, playlists.size) {
+        if (loading) return@LaunchedEffect
+        repeat(2) { withFrameNanos { } }
+        runCatching {
+            if (creating) newFocus.requestFocus()
+            else (rowFocus.firstOrNull() ?: newFocus).requestFocus()
+        }
+    }
+
+    fun addTo(list: FnGroup) {
+        if (pendingId.isNotBlank()) return
+        pendingId = list.id
+        notice = ""
+        lifecycleScope.launch {
+            try {
+                fnRepo.playlistTrack(list.id, song, true)
+                addedIds = addedIds + list.id
+                notice = "已添加到「${list.name}」"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = e.message ?: "添加失败"
+            } finally {
+                pendingId = ""
+            }
+        }
+    }
+
+    fun createAndAdd(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) { notice = "名字不能为空"; return }
+        if (creatingNow) return
+        creatingNow = true
+        notice = ""
+        lifecycleScope.launch {
+            try {
+                fnRepo.createPlaylist(trimmed)
+                val refreshed = fnRepo.browse(FnKind.PLAYLISTS, forceRefresh = true).groups
+                playlists = refreshed
+                val created = refreshed.firstOrNull { it.name == trimmed } ?: refreshed.lastOrNull()
+                if (created != null) {
+                    fnRepo.playlistTrack(created.id, song, true)
+                    addedIds = addedIds + created.id
+                    notice = "已新建并添加到「${created.name}」"
+                } else {
+                    notice = "已新建歌单「$trimmed」"
+                }
+                draft = ""
+                creating = false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = e.message ?: "创建失败"
+            } finally {
+                creatingNow = false
+            }
+        }
+    }
+
+    val shape = RoundedCornerShape(20.dp)
+    val reveal by rememberPrismDialogReveal()
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.padding(horizontal = 16.dp).widthIn(max = 600.dp).fillMaxWidth()
+                .heightIn(max = (maxHeight - 24.dp).coerceAtLeast(220.dp))
+                .focusGroup()
+                .prismDialogMotion(reveal)
+                .prismOpticalSurface(shape, c, isDialog = true)
+                .pointerInput(Unit) { detectTapGestures {} }
+                .padding(horizontal = 24.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("添加到飞牛歌单", color = c.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                Text("${song.title} · ${song.artist}", color = c.muted, fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (loading) {
+                Text("正在读取飞牛歌单…", color = c.muted, fontSize = 13.sp)
+            } else if (playlists.isNotEmpty() && !creating) {
+                val listRevealSpec = rememberEdgeBringIntoViewSpec(12.dp)
+                CompositionLocalProvider(
+                    LocalBringIntoViewSpec provides listRevealSpec,
+                    LocalFocusRevealInScroll provides true,
+                ) {
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).focusGroup(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        playlists.forEachIndexed { index, playlist ->
+                            PlaylistPickRow(
+                                title = playlist.name,
+                                meta = if (playlist.id in addedIds) "已添加" else "飞牛歌单",
+                                checked = playlist.id in addedIds,
+                                busy = pendingId == playlist.id,
+                                modifier = Modifier.focusRequester(rowFocus[index]),
+                            ) { addTo(playlist) }
+                        }
+                    }
+                }
+            }
+            if (creating) {
+                Input(draft, { draft = it }, "新飞牛歌单名称", Modifier.fillMaxWidth().keepFocusVisible(),
+                    manualKeyboard = true, onSubmit = { createAndAdd(draft) })
+            }
+            if (notice.isNotBlank()) {
+                Text(notice, color = c.accent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (creating) {
+                    PrismAction(if (creatingNow) "创建中…" else "创建并添加", { createAndAdd(draft) },
+                        Modifier.focusRequester(newFocus), icon = "add", primary = true,
+                        enabled = !creatingNow && draft.isNotBlank())
+                    if (playlists.isNotEmpty()) PrismAction("返回列表", { creating = false; notice = "" })
+                } else {
+                    PrismAction("新建飞牛歌单", { creating = true; notice = "" },
+                        Modifier.focusRequester(newFocus), icon = "add")
+                }
+                Spacer(Modifier.weight(1f))
+                PrismAction("完成", onDismiss, Modifier.focusRequester(doneFocus))
+            }
+        }
     }
 }

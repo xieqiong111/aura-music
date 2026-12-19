@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import tv.prism.MainActivity
+import tv.prism.fn.FnMusic
 import tv.prism.library.Song
 import tv.prism.TrackMenuTarget
 import tv.prism.library.SavedSubject
@@ -27,18 +28,22 @@ internal fun MainActivity.TrackActionsMenu(
     onDismiss: () -> Unit,
 ) {
     val song = target.song
+    val isFn = song.pluginId == FnMusic.ID
+    val fnRepo = remember(isFn) { if (isFn) FnMusic.get(applicationContext) else null }
+    val fnMutation by (fnRepo?.mutationVersion?.collectAsState() ?: remember { mutableLongStateOf(0L) })
     val canEnqueue = target.list != "player" && song.key != queue.getOrNull(queueIndex)?.key
     var pickingPlaylist by remember(song.key) { mutableStateOf(false) }
     val picker: (@Composable () -> Unit)? = if (pickingPlaylist) {
-        { PlaylistPickerPanel(song, libraryState, onDismiss) }
+        { if (isFn) FnPlaylistPickerPanel(song, onDismiss) else PlaylistPickerPanel(song, libraryState, onDismiss) }
     } else null
     var favoritePending by remember(song.key) { mutableStateOf(false) }
     val (menuNotice, notifyMenu) = rememberMenuFeedback(song.key) { status = "$it：${song.title}" }
-    val saved = libraryState.favorites.any { it.key == song.key }
+    val saved = if (isFn && fnRepo != null) remember(song, fnMutation) { fnRepo.isFavorite(song) }
+        else libraryState.favorites.any { it.key == song.key }
     val songPlugin = activePlugins.firstOrNull { it.id == song.pluginId }
     val canWatchMv = openMv != null && song.hasMv && songPlugin?.capabilities?.has("mvSource") == true
-    val artistDetail = supportsSubjectSearch(songPlugin, "artist")
-    val albumDetail = supportsSubjectSearch(songPlugin, "album")
+    val artistDetail = isFn || supportsSubjectSearch(songPlugin, "artist")
+    val albumDetail = isFn || supportsSubjectSearch(songPlugin, "album")
     /* Search-type support is declared per plugin. Asking an album search of a
        music-only source returns nothing, so fall back to a song search. */
     val albumSearch = activePlugins.any { supportsSubjectSearch(it, "album") }
@@ -51,7 +56,9 @@ internal fun MainActivity.TrackActionsMenu(
                     favoritePending = true; notifyMenu("正在保存…")
                     toggleFavorite(song, onSuccess = {
                         favoritePending = false
-                        notifyMenu(if (library.state.value.favorites.any { it.key == song.key }) "已收藏" else "已取消收藏")
+                        val nowSaved = if (isFn && fnRepo != null) fnRepo.isFavorite(song)
+                            else library.state.value.favorites.any { it.key == song.key }
+                        notifyMenu(if (nowSaved) "已收藏" else "已取消收藏")
                     }, onFailure = { favoritePending = false; notifyMenu(it) })
                 }
             })

@@ -928,6 +928,7 @@ class MainActivity : ComponentActivity() {
             listener.onTracksChanged(p.currentTracks)
             streamSeekable = p.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
         }
+        enrichReadyTrack(pre.item.mediaId)
         applyPreloadedLyrics(pre)
         reportPlayback("正在播放：${pre.song.title}")
         lifecycleScope.launch { runCatching { library.record(pre.song) } }
@@ -950,7 +951,36 @@ class MainActivity : ComponentActivity() {
         return item.mediaId
     }
 
+    private var specJob: Job? = null
+    private var specAttempt: String? = null
+    internal var readySpec by mutableStateOf<Pair<String, JSONObject>?>(null)
+
+    private fun enrichReadyTrack(id: String) {
+        if (specAttempt == id) return
+        specJob?.cancel()
+        specAttempt = id
+        readySpec = null
+        val song = playbackSong() ?: return
+        if (song.pluginId != tv.prism.fn.FnMusic.ID || song.data.optBoolean("fnSpecChecked") ||
+            (song.data.optJSONObject("fnSource")?.length() ?: 0) > 0) return
+        specJob = lifecycleScope.launch {
+            try {
+                tv.prism.fn.FnMusic.get(this@MainActivity).enrichSourceSpec(song)
+                if (ActiveQueue.attempt.accepts(id)) {
+                    song.data.optJSONObject("fnSource")?.let { readySpec = song.key to it }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Missing catalog details must never interrupt an already playable stream.
+            }
+        }
+    }
+
     internal fun resetStream(player: Player?, pause: Boolean = true) {
+        specJob?.cancel()
+        specAttempt = null
+        readySpec = null
         clearPreload(player)
         seekHold.clear()
         ActiveQueue.attempt.clear()
@@ -1022,6 +1052,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (pendingRecovery != null || pendingQuality != null || playbackPhase == PlaybackPhase.Failed) return
                 if (state == Player.STATE_READY) {
+                    enrichReadyTrack(id)
                     ActiveQueue.source?.let { activeSource ->
                         val currentOriginal = queue.getOrNull(queueIndex)
                         if (currentOriginal != null && activeSource.originalKey == currentOriginal.key &&
@@ -1485,6 +1516,10 @@ class MainActivity : ComponentActivity() {
                     val duration = p.duration
                     if (duration > 0 && playbackState == Player.STATE_READY && qualitySwap?.replaced != true && recovery?.ready == null) {
                         if (durationMs != duration) durationMs = duration
+                    }
+                    if (playbackPhase != PlaybackPhase.Finished && playbackPhase != PlaybackPhase.Failed && resolving?.isActive != true) {
+                        val livePlayWhenReady = p.playWhenReady
+                        if (playing != livePlayWhenReady) playing = livePlayWhenReady
                     }
                     if (ActiveQueue.radio && p.isPlaying) ensureRadioTail()
                     if (ActiveQueue.personalRadar != null && p.isPlaying) ensurePersonalRadarTail()
@@ -2144,7 +2179,64 @@ class MainActivity : ComponentActivity() {
         return candidates.filter { it.pluginId in enabled } to (failed || !completed)
     }
 
+    internal fun startFnRoam(restart: Boolean = false, keepCurrent: Boolean = false) {
+        if (!restart && ActiveQueue.radio && queue.isNotEmpty() && queue.getOrNull(queueIndex)?.pluginId == tv.prism.fn.FnMusic.ID) {
+            playerOpen = true
+            if (controller?.currentMediaItem != null && playbackState != Player.STATE_ENDED) controller?.play()
+            else if (playbackState == Player.STATE_ENDED) step(1) else playAt(queueIndex)
+            return
+        }
+        if (radioLoading) return
+        leavePersonalRadar()
+        radioAdvanceJob?.cancel()
+        radioJob = lifecycleScope.launch {
+            radioLoading = true
+            radioStatus = "飞牛漫游 正在开启…"
+            try {
+                val continuing = queue.getOrNull(queueIndex)?.takeIf {
+                    keepCurrent && it.key == loadedKey && playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED
+                }
+                val excluded = buildSet {
+                    continuing?.let { add(it.key) }
+                    if (restart) queue.getOrNull(queueIndex)?.let { add(it.key) }
+                    addAll(ActiveQueue.radioRecent)
+                }
+                val songs = tv.prism.fn.FnMusic.get(this@MainActivity).roamBatch(count = 12, excludeKeys = excluded)
+                if (songs.isEmpty()) {
+                    radioStatus = "飞牛曲库暂无可漫游曲目"
+                } else {
+                    radioStatus = "飞牛曲库漫游中 · 无限续播"
+                    radioRetryAt = 0L
+                    if (continuing != null) {
+                        ActiveQueue.radio = true
+                        val identity = Discovery.radioIdentity(continuing)
+                        ActiveQueue.radioRecent = (ActiveQueue.radioRecent.filterNot { it == identity } + identity).takeLast(80)
+                        queue = listOf(continuing) + songs.filterNot { it.key == continuing.key }
+                        queueIndex = 0
+                        saveResume()
+                    } else {
+                        playQueue(songs, radio = true)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                radioStatus = "飞牛漫游暂不可用，请检查服务器连接"
+            } finally {
+                radioLoading = false
+            }
+        }
+    }
+
     internal fun startRadio(restart: Boolean = false, keepCurrent: Boolean = false) {
+        val fnActive = runCatching { tv.prism.fn.FnMusic.get(this).activeId != null }.getOrDefault(false)
+        val inFnContext = page in setOf("fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings") ||
+            queue.getOrNull(queueIndex)?.pluginId == tv.prism.fn.FnMusic.ID ||
+            (fnActive && plugins.state.value.plugins.none { it.enabled })
+        if (fnActive && inFnContext) {
+            startFnRoam(restart = restart, keepCurrent = keepCurrent)
+            return
+        }
         if (!restart && ActiveQueue.radio && queue.isNotEmpty()) {
             playerOpen = true
             if (controller?.currentMediaItem != null && playbackState != Player.STATE_ENDED) controller?.play()
@@ -2195,6 +2287,24 @@ class MainActivity : ComponentActivity() {
         radioJob = lifecycleScope.launch {
             radioLoading = true
             try {
+                val isFnQueue = queue.getOrNull(queueIndex)?.pluginId == tv.prism.fn.FnMusic.ID ||
+                    queue.any { it.pluginId == tv.prism.fn.FnMusic.ID }
+                if (isFnQueue && runCatching { tv.prism.fn.FnMusic.get(this@MainActivity).activeId != null }.getOrDefault(false)) {
+                    val pendingKeys = queue.drop(queueIndex.coerceAtLeast(0)).map { it.key }.toSet()
+                    val added = tv.prism.fn.FnMusic.get(this@MainActivity).roamBatch(count = 10, excludeKeys = pendingKeys)
+                    if (!ActiveQueue.radio) return@launch
+                    if (added.isNotEmpty()) {
+                        val drop = (queueIndex - 10).coerceAtLeast(0)
+                        queue = queue.drop(drop) + added
+                        queueIndex -= drop
+                        radioStatus = "飞牛曲库漫游中 · 无限续播"
+                        saveResume()
+                    } else {
+                        radioStatus = "暂时没有更多可漫游曲目"
+                    }
+                    radioRetryAt = android.os.SystemClock.elapsedRealtime() + 20_000
+                    return@launch
+                }
                 val (candidates, failed) = radioCandidates()
                 if (!ActiveQueue.radio) return@launch
                 val local = Discovery.localSongs(library.state.value, plugins.state.value.plugins)
@@ -3087,7 +3197,7 @@ class MainActivity : ComponentActivity() {
 
     internal fun currentAudioBadges(song: Song? = playbackSong()): PlayerAudioBadges = buildPlayerAudioBadges(
         facts = streamFacts,
-        catalogSpec = song?.data?.optJSONObject("fnSource"),
+        catalogSpec = readySpec?.takeIf { it.first == song?.key }?.second ?: song?.data?.optJSONObject("fnSource"),
         qualityFallback = playingQuality.ifBlank { tierFor(song) },
         runtime = auraBadgeRuntime,
         durationSeconds = (durationMs / 1000.0).takeIf { it > 0.0 } ?: (song?.durationSeconds ?: 0.0),

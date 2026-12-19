@@ -558,7 +558,7 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
     val hovered by interaction.collectIsHoveredAsState()
     val rapidNavigation = LocalMarqueeSuspended.current
     val listScrolling = LocalListScrolling.current
-    val suppressZoom = tier == AuraVisualTier.Lite || !motion || rapidNavigation
+    val suppressZoom = !motion || rapidNavigation
     val scaleMs = if (suppressZoom) 0 else FOCUS_TRANSITION_MS
     val lift by animateFloatAsState(if (focused) 1f else 0f, tween(scaleMs, easing = FastOutSlowInEasing), label = "focus lift")
     return this.hoverable(interaction)
@@ -597,6 +597,14 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
                             style = Stroke(stroke / 2))
                     }
                 } else if (tier == AuraVisualTier.Lite) {
+                    val pad1 = 2.dp.toPx()
+                    drawRoundRect(
+                        color = ringColor.copy(alpha = .15f * amount),
+                        topLeft = Offset(-pad1, -pad1),
+                        size = Size(size.width + pad1 * 2f, size.height + pad1 * 2f),
+                        cornerRadius = CornerRadius(radius.x + pad1),
+                        style = Stroke(2.dp.toPx()),
+                    )
                     val stroke = 2.dp.toPx()
                     drawRoundRect(
                         color = ringColor.copy(alpha = amount),
@@ -671,14 +679,15 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
         else -> 0f
     }
     val washTarget = maxOf(targetFocus, persistentLight)
-    val washMs = if (tier == AuraVisualTier.Lite || !motion || rapidNavigation || focused) 0 else 80
+    val instantWash = c.isLight && LocalDeviceProfile.current.uhdWindow
+    val washMs = if (instantWash || !motion || rapidNavigation || focused) 0 else 110
     val washEmphasis by animateFloatAsState(washTarget, tween(washMs, easing = FastOutSlowInEasing), label = "row wash")
     val shape = RoundedCornerShape(cornerRadius)
     return hoverable(interaction)
         .clip(shape)
         .drawWithContent {
             val focusAmt = targetFocus
-            val washAmt = if (tier == AuraVisualTier.Lite || focused) washTarget else washEmphasis
+            val washAmt = if (instantWash || focused) washTarget else washEmphasis
             val radius = CornerRadius(cornerRadius.toPx())
             if (washAmt > 0.005f) {
                 if (c.isLight || tier == AuraVisualTier.Lite) {
@@ -707,7 +716,7 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
                 cornerRadius = CornerRadius(barW / 2f),
             )
             val stroke = 2.dp.toPx()
-            if (tier == AuraVisualTier.Lite) {
+            if (instantWash || tier == AuraVisualTier.Lite) {
                 drawRoundRect(
                     color = tint.copy(alpha = .90f * focusAmt),
                     topLeft = Offset(stroke / 2f, stroke / 2f),

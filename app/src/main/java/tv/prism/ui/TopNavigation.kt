@@ -2,6 +2,7 @@ package tv.prism.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -74,14 +75,15 @@ internal fun TopNavigation(
         val (tx, tw) = activeMetric ?: return@LaunchedEffect
         val targetW = tw * .54f
         val targetLeft = tx + (tw - targetW) / 2f
-        if (!indicatorPlaced || tier == AuraVisualTier.Lite || !motion) {
+        if (!indicatorPlaced || !motion) {
             barLeft.snapTo(targetLeft)
             barWidth.snapTo(targetW)
             indicatorPlaced = true
         } else {
+            val glide = spring<Float>(dampingRatio = 0.86f, stiffness = 520f)
             coroutineScope {
-                launch { barLeft.animateTo(targetLeft, tween(240, easing = FastOutSlowInEasing)) }
-                launch { barWidth.animateTo(targetW, tween(240, easing = FastOutSlowInEasing)) }
+                launch { barLeft.animateTo(targetLeft, glide) }
+                launch { barWidth.animateTo(targetW, glide) }
             }
         }
     }
@@ -190,6 +192,14 @@ internal fun TopNavigation(
                     val top = (size.height - 9.dp.toPx() - barH).coerceAtLeast(0f)
                     val left = barLeft.value
                     val w = barWidth.value
+                    val glowH = 4.dp.toPx()
+                    val glowPad = 2.dp.toPx()
+                    drawRoundRect(
+                        color = c.accent.copy(alpha = if (c.isLight) .18f else .24f),
+                        topLeft = Offset(left - glowPad, top - (glowH - barH) / 2f),
+                        size = Size(w + glowPad * 2f, glowH),
+                        cornerRadius = CornerRadius(glowH / 2f),
+                    )
                     drawRoundRect(
                         color = c.accent,
                         topLeft = Offset(left, top),

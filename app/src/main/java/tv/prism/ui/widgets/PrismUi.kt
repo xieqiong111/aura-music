@@ -245,8 +245,7 @@ internal fun ApplyPrismDialogWindow(
 @Composable
 internal fun rememberPrismDialogReveal(): State<Float> {
     val motion = LocalAuraMotion.current
-    val tier = LocalAuraVisualTier.current
-    val animate = motion && tier != AuraVisualTier.Lite
+    val animate = motion
     val reveal = remember { Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(animate) {
         if (animate && reveal.value < 1f) {
@@ -283,7 +282,7 @@ internal fun Modifier.prismOpticalSurface(
             } else {
                 c.panel
             }
-            val washBrush = if (tier != AuraVisualTier.Lite && washColor != null) {
+            val washBrush = if (washColor != null) {
                 val alpha = if (isLight) .12f else .17f
                 Brush.radialGradient(
                     colors = listOf(washColor.copy(alpha = alpha), Color.Transparent),
@@ -291,52 +290,38 @@ internal fun Modifier.prismOpticalSurface(
                     radius = (size.maxDimension * .58f).coerceAtLeast(1f),
                 )
             } else null
-            val sheenBrush = if (tier != AuraVisualTier.Lite) {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isLight) .32f else .038f),
-                        Color.Transparent,
-                    ),
-                    startY = 0f,
-                    endY = (size.height * .48f).coerceAtLeast(1f),
-                )
-            } else null
+            val sheenBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isLight) .32f else .038f),
+                    Color.Transparent,
+                ),
+                startY = 0f,
+                endY = (size.height * .48f).coerceAtLeast(1f),
+            )
             val strokePx = 1.dp.toPx()
             val half = strokePx / 2f
             val radiusPx = (shape.topStart.toPx(size, this) - half).coerceAtLeast(0f)
             val bottomTint = borderTint ?: c.line
-            val borderBrush = if (tier != AuraVisualTier.Lite) {
-                Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (isLight) .72f else .16f),
-                    .42f to bottomTint.copy(alpha = if (isLight) .65f else .75f),
-                    1f to bottomTint.copy(alpha = if (isLight) .95f else .45f),
-                )
-            } else null
+            val borderBrush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = if (isLight) .72f else .16f),
+                .42f to bottomTint.copy(alpha = if (isLight) .65f else .75f),
+                1f to bottomTint.copy(alpha = if (isLight) .95f else .45f),
+            )
             onDrawBehind {
                 drawRect(baseColor)
                 if (washBrush != null) drawRect(washBrush)
-                if (sheenBrush != null) drawRect(sheenBrush)
+                drawRect(sheenBrush)
                 val rectSize = Size(
                     (size.width - strokePx).coerceAtLeast(0f),
                     (size.height - strokePx).coerceAtLeast(0f),
                 )
-                if (borderBrush != null) {
-                    drawRoundRect(
-                        brush = borderBrush,
-                        topLeft = Offset(half, half),
-                        size = rectSize,
-                        cornerRadius = CornerRadius(radiusPx),
-                        style = Stroke(strokePx),
-                    )
-                } else {
-                    drawRoundRect(
-                        color = bottomTint,
-                        topLeft = Offset(half, half),
-                        size = rectSize,
-                        cornerRadius = CornerRadius(radiusPx),
-                        style = Stroke(strokePx),
-                    )
-                }
+                drawRoundRect(
+                    brush = borderBrush,
+                    topLeft = Offset(half, half),
+                    size = rectSize,
+                    cornerRadius = CornerRadius(radiusPx),
+                    style = Stroke(strokePx),
+                )
             }
         }
     }
@@ -370,22 +355,24 @@ private object AmbienceCache {
 
 @Composable
 internal fun rememberAmbience(song: Song?): List<Int> {
-    if (LocalAuraVisualTier.current == AuraVisualTier.Lite) return emptyList()
+    val tier = LocalAuraVisualTier.current
     val context = LocalContext.current.applicationContext
     val artwork = song?.artwork.orEmpty()
-    return produceState(initialValue = AmbienceCache.lookup(artwork).orEmpty(), artwork) {
-        if (!artwork.startsWith("http")) return@produceState
+    return produceState(initialValue = AmbienceCache.lookup(artwork).orEmpty(), artwork, tier) {
+        if (!artwork.startsWith("http") && !artwork.startsWith("content")) return@produceState
         value = AmbienceCache.resolve(artwork) {
             runCatching {
                 val request = ImageRequest.Builder(context)
                     .data(artwork)
-                    .size(96)
+                    .size(if (tier == AuraVisualTier.Lite) 48 else 96)
                     .memoryCachePolicy(CachePolicy.DISABLED)
                     .allowHardware(false)
                     .build()
                 val bitmap = ((context.imageLoader.execute(request) as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
                 if (bitmap == null) emptyList() else {
-                    val palette = Palette.from(bitmap).generate()
+                    val palette = Palette.from(bitmap)
+                        .maximumColorCount(if (tier == AuraVisualTier.Lite) 8 else 16)
+                        .generate()
                     listOfNotNull(
                         palette.vibrantSwatch?.rgb, palette.mutedSwatch?.rgb, palette.darkMutedSwatch?.rgb,
                     ).ifEmpty { listOfNotNull(palette.dominantSwatch?.rgb) }
@@ -934,7 +921,8 @@ internal fun coverRequest(
     val tier = LocalAuraVisualTier.current
     // Fixed pixel thumbnails were sized for 1080p. Keep list and grid decodes bounded.
     val pixels = if (LocalDeviceProfile.current.uhdWindow && tier != AuraVisualTier.Lite) uhdThumbnailPixels(sampleSize) else sampleSize
-    val fade = if (motion && !rapid && tier != AuraVisualTier.Lite) crossfadeMs else 0
+    val stillThumbnail = LocalDeviceProfile.current.uhdWindow && LocalPrismColors.current.isLight && sampleSize != null
+    val fade = if (!stillThumbnail && motion && !rapid && tier != AuraVisualTier.Lite) crossfadeMs else 0
     return remember(context, url, pixels, fade, placeholderCacheKey) {
         ImageRequest.Builder(context)
             .data(url)
@@ -996,6 +984,14 @@ fun prismColors(theme: String): PrismColors = when (theme) {
    lighting, which is the whole premise of 一道光照进房间. */
 @Composable fun PrismBackground(content: @Composable BoxScope.() -> Unit) {
     val c = LocalPrismColors.current
+    if (c.isLight && LocalDeviceProfile.current.uhdWindow) {
+        // One opaque pass replaces a solid fill plus three translucent full-screen gradients.
+        val paper = remember(c) {
+            Brush.linearGradient(listOf(Color(0xFFE2F1F2), Color(0xFFFAFCFC), c.background))
+        }
+        Box(Modifier.fillMaxSize().background(paper), content = content)
+        return
+    }
     Box(Modifier.fillMaxSize().background(c.background).drawWithCache {
         val keyLight = if (c.isLight) Brush.linearGradient(
             0f to c.glow.copy(alpha = .15f), .50f to Color.White.copy(alpha = .68f), 1f to Color.Transparent,
@@ -1274,7 +1270,8 @@ internal fun rememberSkeletonPulse(active: Boolean): State<Float> {
     val tier = LocalAuraVisualTier.current
     val motion = LocalAuraMotion.current
     val rapid = LocalMarqueeSuspended.current
-    if (!active || !motion || rapid || tier == AuraVisualTier.Lite) {
+    if (!active || !motion || rapid || tier == AuraVisualTier.Lite ||
+        (LocalDeviceProfile.current.uhdWindow && LocalPrismColors.current.isLight)) {
         return remember { mutableFloatStateOf(.075f) }
     }
     val transition = rememberInfiniteTransition(label = "skeleton breath")

@@ -40,7 +40,10 @@ import tv.prism.audio.dsp.WavImpulse
 import java.lang.ref.WeakReference
 import java.util.Locale
 
-private val BLOCKED_OFFLOAD_MIMES = setOf(
+private val BLOCKED_OFFLOAD_MIMES = blockedOffloadMimes()
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun blockedOffloadMimes() = setOf(
     MimeTypes.AUDIO_AC3,
     MimeTypes.AUDIO_E_AC3,
     MimeTypes.AUDIO_E_AC3_JOC,

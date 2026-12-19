@@ -17,12 +17,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import tv.prism.ui.LocalDeviceProfile
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import tv.prism.playback.ActiveQueue
 import tv.prism.MainActivity
 import tv.prism.fn.*
 import tv.prism.library.Song
@@ -32,18 +36,47 @@ private data class FnLocation(val kind: FnKind, val title: String, val parent: S
 internal data class FnDestination(val name: String, val type: String, val id: String, val server: String)
 
 private val home = listOf(FnKind.RECENT_ADDED to "最近添加", FnKind.RECENT_PLAYED to "最近播放",
-    FnKind.RANDOM to "随机精选", FnKind.MOST_PLAYED to "常听排行")
+    FnKind.RANDOM to "漫游精选", FnKind.MOST_PLAYED to "常听排行")
 private val catalog = listOf(FnKind.ALBUMS to "专辑", FnKind.TRACKS to "全部歌曲", FnKind.ARTISTS to "艺术家",
     FnKind.ALBUM_ARTISTS to "专辑艺术家", FnKind.FOLDERS to "文件夹", FnKind.GENRES to "流派")
 private val mine = listOf(FnKind.FAVORITES to "收藏歌曲", FnKind.PLAYLISTS to "我的歌单",
     FnKind.RECENT_PLAYED to "最近播放", FnKind.MOST_PLAYED to "常听排行")
 private val searchStart = listOf(FnKind.SEARCH to "搜索曲库")
 
+internal fun fnTrackQualityTag(source: JSONObject?): String? {
+    source ?: return null
+    val format = source.optString("format")
+    val codec = source.optString("codec")
+    val spec = "$format $codec".lowercase()
+    val channels = source.optInt("channel")
+    val bits = source.optInt("bitDepth")
+    val rate = source.optInt("sampleRate")
+    return when {
+        "joc" in spec || "atmos" in spec -> "Dolby Atmos"
+        "truehd" in spec || "mlp" in spec -> when {
+            channels >= 8 -> "TrueHD 7.1"
+            channels >= 6 -> "TrueHD 5.1"
+            else -> "TrueHD"
+        }
+        "ec-3" in spec || "eac3" in spec || "e-ac-3" in spec || "ec3" in spec -> if (channels >= 6) "5.1 · EAC3" else "EAC3"
+        "dts" in spec -> if (channels >= 6) "5.1 · DTS" else "DTS"
+        "dsd" in spec || "dsf" in spec || "dff" in spec -> "DSD"
+        bits > 0 && rate > 0 -> {
+            val khz = if (rate % 1000 == 0) (rate / 1000).toString() else (rate / 1000.0).toString()
+            "${bits}bit · ${khz}kHz"
+        }
+        else -> format.uppercase().take(6).ifBlank { null }
+    }
+}
+
 /** A private-library entry in the existing Prism shell; all playback goes through the upstream queue. */
 @Composable
 internal fun MainActivity.AuraLibraryPage(
     modifier: Modifier, section: String, destination: FnDestination?,
     consumed: () -> Unit, open: (String) -> Unit,
+    onOpenPlayerOrigin: (FocusRequester) -> Unit = {},
+    onRegisterFocusRestorer: ((suspend () -> Boolean)?) -> Unit = {},
+    onOpenRadioMenu: () -> Unit = {},
 ) {
     val locations = when (section) {
         "fncatalog" -> catalog
@@ -73,9 +106,14 @@ internal fun MainActivity.AuraLibraryPage(
     var editing by remember(section) { mutableStateOf<FnServer?>(null) }
     var showCache by remember { mutableStateOf(false) }
     val top = remember { FocusAnchor() }
+    val roamAnchor = remember { FocusAnchor() }
     val activeCategory = remember { FocusAnchor() }
+    val showRoamCard = section == "fnmusic" && !manage && !searching && history.size == 1
     val toCategory = Modifier.focusProperties {
-        if (activeCategory.attached) down = activeCategory.requester
+        when {
+            showRoamCard && roamAnchor.attached -> down = roamAnchor.requester
+            activeCategory.attached -> down = activeCategory.requester
+        }
     }
     val add = remember { FocusAnchor() }
     val cache = remember { FocusRequester() }
@@ -207,6 +245,7 @@ internal fun MainActivity.AuraLibraryPage(
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(loc, manage, server) { listState.scrollToItem(0) }
+    var lastFocused by remember(server, section, loc) { mutableStateOf<Pair<FocusRequester, Int>?>(null) }
     val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     BackHandler(enabled = !playerOpen && !connecting && !manage && target == null &&
         !playlistConfirm && history.size == 1 && scrolled) { restore = top }
@@ -254,13 +293,26 @@ internal fun MainActivity.AuraLibraryPage(
     target?.let { song ->
         FnSongMenu(repo, song, loc, busy, onDismiss = { target = null },
             enqueue = { next -> enqueueSong(song, next) },
+            onOpenArtist = { s ->
+                val artistId = s.data.optString("artistId")
+                if (artistId.isNotBlank()) navigate(FnKind.ARTIST_TRACKS, s.artist.ifBlank { "艺术家" }, artistId)
+                else navigate(FnKind.SEARCH, s.artist, query = s.artist)
+            },
+            onOpenAlbum = { s ->
+                val albumId = s.data.optString("albumId")
+                if (albumId.isNotBlank()) navigate(FnKind.ALBUM_TRACKS, s.album.ifBlank { "专辑" }, albumId)
+                else navigate(FnKind.SEARCH, s.album, query = s.album)
+            },
             mutate = { action -> op { withContext(Dispatchers.IO) { action() } } })
     }
+    val porcelain4k = LocalDeviceProfile.current.uhdWindow && c.isLight
+    val scrolling = remember(listState) { { listState.isScrollInProgress } }
     val revealSpec = rememberEdgeBringIntoViewSpec(12.dp)
     @OptIn(ExperimentalFoundationApi::class)
     CompositionLocalProvider(
         LocalBringIntoViewSpec provides revealSpec,
         LocalFocusRevealInScroll provides true,
+        LocalListScrolling provides if (porcelain4k) scrolling else LocalListScrolling.current,
     ) {
     if (connecting) {
         FnConnectPanel(repo, editing, modifier.focusAnchor(top), server != null, playerOpen, problem,
@@ -288,13 +340,65 @@ internal fun MainActivity.AuraLibraryPage(
     }
     val showSongs = selectedKind == null
     val currentKey = queue.getOrNull(queueIndex)?.key
+    val currentLastFocused by rememberUpdatedState(lastFocused)
+    val currentConnecting by rememberUpdatedState(connecting)
+    val currentManage by rememberUpdatedState(manage)
+    val currentSearching by rememberUpdatedState(searching)
+    val currentProblem by rememberUpdatedState(problem)
+    val currentHistorySize by rememberUpdatedState(history.size)
+    val currentFilterSize by rememberUpdatedState(filters.size)
+    val currentShowRoam by rememberUpdatedState(showRoamCard)
+    DisposableEffect(listState, top, activeCategory) {
+        val restorer: suspend () -> Boolean = restorer@{
+            val saved = currentLastFocused
+            if (saved != null && runCatching { saved.first.requestFocus() }.getOrDefault(false)) {
+                return@restorer true
+            }
+            if (saved != null && !currentConnecting) {
+                val headerItems = 1 +
+                    (if (currentProblem.isNotBlank()) 1 else 0) +
+                    (if (currentShowRoam) 1 else 0) +
+                    (if (!currentManage && !currentSearching && currentHistorySize == 1) 1 else 0) +
+                    (if (currentFilterSize > 1) 1 else 0)
+                val targetRow = (headerItems + saved.second).coerceAtLeast(0)
+                runCatching { listState.scrollToItem(targetRow) }
+                repeat(4) {
+                    withFrameNanos { }
+                    if (runCatching { saved.first.requestFocus() }.getOrDefault(false)) {
+                        return@restorer true
+                    }
+                }
+            }
+            if (!currentConnecting) runCatching { listState.scrollToItem(0) }
+            repeat(6) {
+                withFrameNanos { }
+                if (top.requestIfAttached() || activeCategory.requestIfAttached()) {
+                    return@restorer true
+                }
+            }
+            false
+        }
+        onRegisterFocusRestorer(restorer)
+        onDispose { onRegisterFocusRestorer(null) }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val root = !manage && !searching && history.size == 1
         val inlinePlay = root && maxWidth >= 760.dp
-        val columns = (maxWidth.value / 146).toInt().coerceIn(2, 8)
+        // Keep five full songs or two cover shelves above the mini player on UHD TVs.
+        // Larger accessibility fonts retain the regular, unconstrained layout.
+        val fitPage = porcelain4k && inlinePlay && maxHeight >= 370.dp &&
+            LocalDensity.current.fontScale <= 1.05f
+        val fitSongs = fitPage && tracks.isNotEmpty()
+        val fitGrid = fitPage && loc.kind != FnKind.PLAYLISTS && groups.isNotEmpty()
+        val trackHeight = if (fitSongs) ((maxHeight - if (showRoamCard) 186.dp else 117.dp) / 5).coerceIn(50.dp, 64.dp) else 56.dp
+        val columns = if (fitGrid) {
+            val tileWidth = ((maxHeight - 118.dp) / 2 - 25.dp).coerceIn(96.dp, 132.dp)
+            kotlin.math.ceil((maxWidth - 4.dp) / (tileWidth + 12.dp)).toInt().coerceIn(5, 9)
+        } else (maxWidth.value / 146).toInt().coerceIn(2, 8)
         val shelves = remember(visibleGroups, columns) { visibleGroups.chunked(columns) }
         LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(when {
                 manage -> 10.dp
+                fitSongs -> 3.dp
                 inlinePlay && tracks.isNotEmpty() -> 2.dp
                 else -> 5.dp
             }),
@@ -318,7 +422,8 @@ internal fun MainActivity.AuraLibraryPage(
                                 loading -> "正在读取…"
                                 else -> ""
                             }
-                            val caption = if (root && tracks.isNotEmpty()) "$count  ·  长按歌曲打开菜单"
+                            val caption = if (root && tracks.isNotEmpty() && porcelain4k && !more) "${tracks.size} 首  ·  长按歌曲打开菜单"
+                                else if (root && tracks.isNotEmpty()) "$count  ·  长按歌曲打开菜单"
                                 else if (root) count else listOf(name, count).filter { it.isNotBlank() }.joinToString("  ·  ")
                             Text(caption,
                                 color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -346,9 +451,14 @@ internal fun MainActivity.AuraLibraryPage(
                             PrismAction("搜索", submit, enabled = search.isNotBlank(), icon = "search", primary = true)
                         } else {
                             if (inlinePlay && tracks.isNotEmpty()) {
-                                PrismAction(if (more) "播放已载入" else "全部播放", { playCollection(tracks) },
-                                    toCategory, primary = true, icon = "play")
-                                PrismAction("随机播放", { playCollection(tracks, true) }, toCategory, icon = "shuffle")
+                                PrismAction(if (more) "播放已载入" else "全部播放", {
+                                    onOpenPlayerOrigin(top.requester)
+                                    playCollection(tracks)
+                                }, toCategory, primary = true, icon = "play")
+                                PrismAction("随机播放", {
+                                    onOpenPlayerOrigin(top.requester)
+                                    playCollection(tracks, true)
+                                }, toCategory, icon = "shuffle")
                             }
                             PrismAction(if (loc.kind == FnKind.RANDOM) "换一批" else "刷新",
                                 { forceNext = true; seq++ }, modifier.focusAnchor(top).then(toCategory), icon = "refresh")
@@ -385,6 +495,24 @@ internal fun MainActivity.AuraLibraryPage(
                     op { withContext(Dispatchers.IO) { repo.clearCatalogCache(server) }; seq++ }
                 }, icon = "refresh") }
             } else {
+                if (showRoamCard) item(key = "fn:roam") {
+                    val roamActive = ActiveQueue.radio && queue.getOrNull(queueIndex)?.pluginId == FnMusic.ID
+                    FnRoamBannerCard(
+                        active = roamActive,
+                        loading = radioLoading,
+                        status = radioStatus,
+                        modifier = Modifier.fillMaxWidth()
+                            .focusAnchor(roamAnchor)
+                            .focusProperties {
+                                if (activeCategory.attached) down = activeCategory.requester
+                            },
+                        onClick = {
+                            onOpenPlayerOrigin(roamAnchor.requester)
+                            startFnRoam()
+                        },
+                        onLongPress = onOpenRadioMenu,
+                    )
+                }
                 if (root) item {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         locations.forEach { item ->
@@ -413,21 +541,28 @@ internal fun MainActivity.AuraLibraryPage(
                         }
                         if (fullCollectionLabel != null) {
                             PrismAction(if (busy) "读取中…" else fullCollectionLabel, {
+                                onOpenPlayerOrigin(top.requester)
                                 op {
                                     val all = repo.collectAllTracks(loc.kind, loc.parent, loc.query)
                                     if (all.isNotEmpty()) playCollection(all, false)
                                 }
                             }, enabled = !busy, primary = true)
                             PrismAction("随机全部", {
+                                onOpenPlayerOrigin(top.requester)
                                 op {
                                     val all = repo.collectAllTracks(loc.kind, loc.parent, loc.query)
                                     if (all.isNotEmpty()) playCollection(all, true)
                                 }
                             }, enabled = !busy)
                         }
-                        PrismAction(if (more || fullCollectionLabel != null) "播放已载入" else "全部播放",
-                            { playCollection(tracks) }, icon = "play", primary = fullCollectionLabel == null)
-                        if (fullCollectionLabel == null) PrismAction("随机播放",{playCollection(tracks,true)},icon="shuffle")
+                        PrismAction(if (more || fullCollectionLabel != null) "播放已载入" else "全部播放", {
+                            onOpenPlayerOrigin(top.requester)
+                            playCollection(tracks)
+                        }, icon = "play", primary = fullCollectionLabel == null)
+                        if (fullCollectionLabel == null) PrismAction("随机播放", {
+                            onOpenPlayerOrigin(top.requester)
+                            playCollection(tracks, true)
+                        }, icon = "shuffle")
                         Text("长按歌曲打开菜单", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
                     }
                 }
@@ -446,39 +581,42 @@ internal fun MainActivity.AuraLibraryPage(
                 }
                 itemsIndexed(shelves, key = { _, row -> "g:" + row.first().next.name + ":" + row.first().id },
                     contentType = { _, _ -> "shelf" }) { index, row ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = if (fitGrid) 1.dp else 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (fitGrid) 12.dp else 14.dp)) {
                         row.forEach { g ->
                             val artist = g.next == FnKind.ARTIST_TRACKS || g.next == FnKind.ALBUM_ARTIST_TRACKS
+                            val cardOrigin = remember(g.next, g.id) { FocusRequester() }
                             PrismSheetCard(g.name, g.artwork, when (g.next) {
                                 FnKind.ALBUM_TRACKS -> "专辑"
                                 FnKind.ARTIST_TRACKS, FnKind.ALBUM_ARTIST_TRACKS -> "艺术家"
                                 FnKind.PLAYLIST_TRACKS -> "歌单"
                                 FnKind.FOLDER_CONTENT -> "文件夹"
                                 else -> "流派"
-                            }, Modifier.weight(1f).keepFocusVisible().onFocusChanged {
-                                if (it.isFocused && !pageFailed && index == shelves.lastIndex) nextPage()
-                            }, portrait = artist) { navigate(g.next, g.name, g.id) }
+                            }, Modifier.weight(1f).focusRequester(cardOrigin).keepFocusVisible().onFocusChanged {
+                                if (it.isFocused) {
+                                    lastFocused = cardOrigin to index
+                                    if (!pageFailed && index == shelves.lastIndex) nextPage()
+                                }
+                            }, portrait = artist, compactCaption = fitGrid) { navigate(g.next, g.name, g.id) }
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
                 if (showSongs) itemsIndexed(tracks, key = { _, song -> "s:" + song.key }, contentType = { _, _ -> "track" }) { i, song ->
                     val origin = remember { FocusRequester() }
-                    PrismTrackRow(song, i, { playQueue(tracks, i) },
+                    PrismTrackRow(song, i, {
+                        onOpenPlayerOrigin(origin)
+                        lastFocused = origin to i
+                        playQueue(tracks, i)
+                    },
                         modifier = Modifier.focusRequester(origin).keepFocusVisible(),
                         favorite = remember(song, mutationSeq) { repo.isFavorite(song) }, highlight = loc.query, current = song.key == currentKey, showSource = false,
-                        qualityTag = remember(song) { song.data.optJSONObject("fnSource")?.let { source ->
-                            val bits = source.optInt("bitDepth")
-                            val rate = source.optInt("sampleRate")
-                            when {
-                                bits > 0 && rate > 0 -> {
-                                    val khz = if (rate % 1000 == 0) (rate / 1000).toString() else (rate / 1000.0).toString()
-                                    "${bits}bit · ${khz}kHz"
-                                }
-                                else -> source.optString("format").uppercase().take(6).ifBlank { null }
-                            }
-                        } },
-                        onFocus = { if (!pageFailed && i >= tracks.size - 5) nextPage() },
+                        rowHeight = trackHeight, showDuration = porcelain4k && maxWidth >= 760.dp,
+                        qualityTag = remember(song) { fnTrackQualityTag(song.data.optJSONObject("fnSource")) },
+                        onFocus = {
+                            lastFocused = origin to i
+                            if (!pageFailed && i >= tracks.size - 5) nextPage()
+                        },
                         onLongPress = { songOrigin = origin; target = song })
                 }
                 if (loading && loadedBatch > 0) item { Text("正在读取下一页…", color = c.muted) }
@@ -504,9 +642,67 @@ internal fun MainActivity.AuraLibraryPage(
 }
 
 @Composable
+private fun FnRoamBannerCard(
+    active: Boolean,
+    loading: Boolean,
+    status: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val c = LocalPrismColors.current
+    val tier = LocalAuraVisualTier.current
+    val subtitle = when {
+        loading -> "正在从飞牛曲库挑选曲目…"
+        active -> status.ifBlank { "飞牛曲库漫游中 · 无限续播" }
+        else -> "随机探索你的飞牛曲库 · 自动无限续播 · 长按管理"
+    }
+    Row(
+        modifier
+            .heightIn(min = 60.dp)
+            .auraFocus(PrismCardShape, scale = 1.015f)
+            .prismOpticalSurface(PrismCardShape, c, tier, washColor = if (active) c.accent else null)
+            .tvClickable(onClick = onClick, onLongPress = onLongPress)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Glyph("radio", Modifier.size(20.dp), c.accent)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "飞牛漫游",
+                color = c.foreground,
+                fontSize = 15.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                color = c.muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        AuraSpectrum(Modifier.width(56.dp).height(18.dp), active = active && !loading)
+        Text(
+            if (loading) "准备中" else if (active) "继续漫游" else "开始漫游",
+            color = c.accent,
+            fontSize = 12.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun FnSongMenu(
     repo: FnMusic, song: Song, loc: FnLocation, busy: Boolean, onDismiss: () -> Unit,
-    enqueue: (Boolean) -> Unit, mutate: (suspend () -> Unit) -> Unit,
+    enqueue: (Boolean) -> Unit,
+    onOpenArtist: (Song) -> Unit,
+    onOpenAlbum: (Song) -> Unit,
+    mutate: (suspend () -> Unit) -> Unit,
 ) {
     var picking by remember(song.key) { mutableStateOf(false) }
     var notice by remember(song.key) { mutableStateOf("") }
@@ -540,6 +736,14 @@ private fun FnSongMenu(
             active = saved, enabled = !busy) { onDismiss(); mutate { repo.favorite(song, !saved) } })
         add(PrismMenuAction("添加到歌单", "list", navigates = true, keepOpen = true,
             enabled = !busy) { picking = true })
+        if (song.artist.isNotBlank() && song.artist != "未知歌手") {
+            add(PrismMenuAction("查看歌手", "artist", description = song.artist, navigates = true,
+                section = PrismMenuSection.RELATED) { onDismiss(); onOpenArtist(song) })
+        }
+        if (song.album.isNotBlank()) {
+            add(PrismMenuAction("查看专辑", "album", description = song.album, navigates = true,
+                section = PrismMenuSection.RELATED) { onDismiss(); onOpenAlbum(song) })
+        }
         if (loc.kind == FnKind.PLAYLIST_TRACKS) {
             add(PrismMenuAction("从歌单移除", "delete", destructive = true, enabled = !busy) {
                 onDismiss()

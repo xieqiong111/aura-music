@@ -135,7 +135,7 @@ internal fun PrismActionMenu(
             if (!(deviceProfile.touchFirst && inputMode.inputMode == InputMode.Touch) && focusedRow !in enabledRows) {
                 runCatching { (first?.let { rowFocus[it] } ?: closeFocus).requestFocus() }
             }
-            reveal.animateTo(1f, tween(if (motion && tier != AuraVisualTier.Lite) 200 else 0, easing = FastOutSlowInEasing))
+            reveal.animateTo(1f, tween(if (motion) 190 else 0, easing = FastOutSlowInEasing))
         }
         Box(Modifier.fillMaxSize().onPreviewKeyEvent {
             if (it.key == Key.Menu) {
@@ -154,8 +154,12 @@ internal fun PrismActionMenu(
                     val shape = RoundedCornerShape(20.dp)
                     val cardMaxHeight = (maxHeight - 48.dp).coerceAtLeast(minOf(120.dp, (maxHeight - 16.dp).coerceAtLeast(0.dp)))
                     Column(Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = cardMaxHeight).graphicsLayer {
-                    alpha = reveal.value
-                    translationY = (1f - reveal.value) * 40.dp.toPx()
+                    val p = reveal.value
+                    alpha = p
+                    val s = .97f + .03f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - p) * 28.dp.toPx()
                 }.prismOpticalSurface(shape, c, tier, isDialog = true)
                     .pointerInput(Unit) { detectTapGestures {} }
                     .padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -257,7 +261,7 @@ private fun ActionMenuRow(action: PrismMenuAction, onClick: () -> Unit, modifier
             destructive = action.destructive,
             cornerRadius = 12.dp,
         ).tvClickable({
-            if (motion && tier != AuraVisualTier.Lite) scope.launch { press.snapTo(.975f); press.animateTo(1f, tween(160)) }
+            if (motion) scope.launch { press.snapTo(.975f); press.animateTo(1f, tween(150)) }
             onClick()
         }) else Modifier)
         .graphicsLayer { alpha = if (action.enabled) 1f else .42f; scaleX = press.value; scaleY = press.value }

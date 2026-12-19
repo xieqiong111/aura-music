@@ -299,6 +299,17 @@ private fun AuraAmbience(song: Song?, centerX: Float, centerY: Float, modifier: 
     } else {
         stops.ifEmpty { lamp }.map { dimTo(it) }
     }
+    if (isLight && LocalDeviceProfile.current.uhdWindow) {
+        // A single local wash leaves the lyric side clean. No per-frame palette animation.
+        val color = lerp(base.first(), c.accent, .12f)
+        Spacer(modifier.drawWithCache {
+            val radius = size.width * .40f
+            val center = Offset(size.width * centerX, size.height * centerY)
+            val wash = Brush.radialGradient(listOf(color.copy(alpha = .38f), Color.Transparent), center, radius)
+            onDrawBehind { drawCircle(wash, radius, center) }
+        })
+        return
+    }
     val core by animateColorAsState(
         if (isLight) lerp(stops.ifEmpty { lamp }.first(), c.accent, .22f)
         else vivid(liftTo(dimTo(stops.ifEmpty { lamp }.first(), .34f), .24f), 1.3f),
@@ -430,18 +441,38 @@ private fun rememberOledPixelShift(enabled: Boolean, motion: Boolean): Pair<Dp, 
 private fun calibrationText(ms: Long): String =
     if (ms == 0L) "0.0s" else "%+.1fs".format(ms / 1000f)
 
+private val EditorialEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+internal data class DolbyBadgePalette(
+    val bgTop: Color,
+    val bgBottom: Color,
+    val border: Color,
+    val emblem: Color,
+    val text: Color,
+)
+
+internal fun dolbyBadgePalette(coverTint: Color): DolbyBadgePalette {
+    val lift = if (coverTint.luminance() < 0.25f) 0.74f else 0.24f
+    val emblem = lerp(coverTint, Color(0xFFFFFAF0), lift)
+    val bgTop = lerp(Color(0xFF141210), coverTint, 0.34f).copy(alpha = 0.85f)
+    val bgBottom = lerp(Color(0xFF0A0908), coverTint, 0.20f).copy(alpha = 0.78f)
+    val border = emblem.copy(alpha = 0.58f)
+    val text = lerp(Color(0xFFFAF6EE), emblem, 0.18f)
+    return DolbyBadgePalette(bgTop, bgBottom, border, emblem, text)
+}
+
 @Composable
-private fun DolbyCoverBadge(label: String, modifier: Modifier = Modifier) {
-    val c = LocalPrismColors.current
+private fun DolbyCoverBadge(label: String, tint: Color, modifier: Modifier = Modifier) {
+    val palette = dolbyBadgePalette(tint)
+    val emblemColor by rememberUpdatedState(palette.emblem)
     Row(
         modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xBD12100E))
-            .border(1.dp, c.accent.copy(alpha = .45f), RoundedCornerShape(8.dp))
+            .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom)))
+            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val emblemColor = c.accent
         Spacer(Modifier.size(width = 16.dp, height = 10.dp).drawWithCache {
             val w = size.width
             val h = size.height
@@ -469,7 +500,7 @@ private fun DolbyCoverBadge(label: String, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(5.dp))
         Text(
             label,
-            color = Color(0xFFF6F0E4),
+            color = palette.text,
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = .4.sp,
@@ -479,9 +510,8 @@ private fun DolbyCoverBadge(label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CoverPlate(song: Song?, modifier: Modifier = Modifier, dolbyBadge: String? = null) {
+private fun CoverPlate(song: Song?, modifier: Modifier = Modifier, dolbyBadge: String? = null, playing: Boolean = true) {
     val c = LocalPrismColors.current
-    val tier = LocalAuraVisualTier.current
     val motion = LocalAuraMotion.current
     val isLight = c.isLight
     val shape = RoundedCornerShape(14.dp)
@@ -491,7 +521,7 @@ private fun CoverPlate(song: Song?, modifier: Modifier = Modifier, dolbyBadge: S
     }
     val animGlow by animateColorAsState(
         rawGlow,
-        tween(if (tier != AuraVisualTier.Lite && motion) 650 else 0, easing = FastOutSlowInEasing),
+        tween(if (motion) 520 else 0, easing = EditorialEaseOut),
         label = "cover glow",
     )
     var lastKey by remember { mutableStateOf(song?.key) }
@@ -500,50 +530,47 @@ private fun CoverPlate(song: Song?, modifier: Modifier = Modifier, dolbyBadge: S
         val currentKey = song?.key
         if (currentKey != lastKey) {
             lastKey = currentKey
-            if (motion && tier != AuraVisualTier.Lite) {
+            if (motion) {
                 swap.snapTo(0f)
-                swap.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+                swap.animateTo(1f, tween(280, easing = EditorialEaseOut))
             } else {
                 swap.snapTo(1f)
             }
         }
     }
-    val glowModifier = if (tier != AuraVisualTier.Lite) {
-        Modifier.drawBehind {
-            val radius = size.maxDimension * .76f
-            val centerPt = Offset(size.width * .5f, size.height * .56f)
-            drawCircle(
-                Brush.radialGradient(
-                    colors = listOf(animGlow.copy(alpha = if (isLight) .16f else .28f), Color.Transparent),
-                    center = centerPt,
-                    radius = radius,
-                ),
-                radius = radius,
-                center = centerPt,
-            )
-        }
-    } else Modifier
-    val rimBorder = if (tier != AuraVisualTier.Lite) {
-        Modifier.border(
-            1.dp,
-            Brush.linearGradient(
-                0f to Color.White.copy(alpha = if (isLight) .55f else .22f),
-                .45f to c.foreground.copy(alpha = .08f),
-                1f to Color.Transparent,
-            ),
-            shape,
+    val playScale by animateFloatAsState(
+        if (playing) 1f else .965f,
+        tween(if (motion) 320 else 0, easing = EditorialEaseOut),
+        label = "cover play scale",
+    )
+    val glowModifier = Modifier.drawWithCache {
+        val radius = size.maxDimension * .76f
+        val centerPt = Offset(size.width * .5f, size.height * .56f)
+        val brush = Brush.radialGradient(
+            colors = listOf(animGlow.copy(alpha = if (isLight) .14f else .26f), Color.Transparent),
+            center = centerPt,
+            radius = radius,
         )
-    } else {
-        Modifier.border(1.dp, c.foreground.copy(alpha = .07f), shape)
+        onDrawBehind { drawCircle(brush, radius = radius, center = centerPt) }
     }
+    val rimBorder = Modifier.border(
+        1.dp,
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (isLight) .55f else .22f),
+            .45f to c.foreground.copy(alpha = .08f),
+            1f to Color.Transparent,
+        ),
+        shape,
+    )
     Box(
         modifier.then(glowModifier)
             .graphicsLayer {
                 val p = swap.value
-                alpha = .45f + .55f * p
-                val s = .975f + .025f * p
+                alpha = .40f + .60f * p
+                val s = (.96f + .04f * p) * playScale
                 scaleX = s
                 scaleY = s
+                translationY = (1f - p) * 6.dp.toPx()
             }
             .clip(shape)
             .then(rimBorder),
@@ -552,6 +579,7 @@ private fun CoverPlate(song: Song?, modifier: Modifier = Modifier, dolbyBadge: S
         if (!dolbyBadge.isNullOrBlank()) {
             DolbyCoverBadge(
                 dolbyBadge,
+                animGlow,
                 Modifier.align(Alignment.TopStart).padding(10.dp),
             )
         }
@@ -716,7 +744,9 @@ internal fun PrismPlayer(
     // throttle to 200ms in AmbientGallery or idle views to save TV CPU & Binder wakeups.
     val hasWordLyrics = remember(lyrics) { lyrics.any { !it.words.isNullOrEmpty() } }
     val uhd = deviceProfile.uhdWindow
+    val scrubbing = draggingRail || seekKey != null
     val playheadIntervalMs = when {
+        scrubbing -> 200L
         gallery -> if (l2Bar) 100L else 250L
         hasWordLyrics -> if (uhd) 33L else 0L
         lyrics.isNotEmpty() -> if (uhd) 66L else 32L
@@ -1180,14 +1210,14 @@ internal fun PrismPlayer(
         val freeWidth = (freeRight - freeLeft).coerceAtLeast(160.dp)
         val lyricWidth = minOf(freeWidth * .94f, innerW * .56f)
         val lyricLeft = freeLeft + (freeWidth - lyricWidth) / 2
-        val lyricTop = if (compactHeight) stageTop else insetTop + innerH * .16f
-        val lyricHeight = if (compactHeight) stageH else innerH * .62f
+        val porcelain4k = deviceProfile.uhdWindow && c.isLight
+        val lyricTop = if (compactHeight) stageTop else insetTop + innerH * (if (porcelain4k) .135f else .16f)
+        val lyricHeight = if (compactHeight) stageH else innerH * (if (porcelain4k) .61f else .62f)
 
-        /* 房间的底子还是这张封面：模糊后铺满，光晕叠在它上面。两者都不能省——只留模糊图，
-           页脚是一块能认出内容的糊影；只留光，房间又空得没有来处。 */
+        // UHD porcelain uses the sampled sleeve colour alone, avoiding a second decode and full-screen scrim.
         Box(Modifier.fillMaxSize().background(c.background))
         val artUrl = song?.artwork.orEmpty()
-        if (artUrl.startsWith("http") || artUrl.startsWith("content")) {
+        if (!porcelain4k && (artUrl.startsWith("http") || artUrl.startsWith("content"))) {
             /* 换歌时上一张先留在原地，新图解码完再换上，避免中间闪一帧黑。 */
             var wash by remember { mutableStateOf<Painter?>(null) }
             val context = LocalContext.current
@@ -1307,7 +1337,7 @@ internal fun PrismPlayer(
         }
 
         Box(Modifier.offset(x = identityX, y = identityY).size(artSize).then(sleeveMotion)) {
-            CoverPlate(song, Modifier.fillMaxSize(), dolbyBadge = audioBadges.dolbyCoverBadge)
+            CoverPlate(song, Modifier.fillMaxSize(), dolbyBadge = audioBadges.dolbyCoverBadge, playing = playing)
         }
         if (centeredCover) {
             Box(
@@ -1344,7 +1374,7 @@ internal fun PrismPlayer(
                         translationX = 14.dp.toPx() * (1f - eased)
                         translationY = 18.dp.toPx() * (1f - eased)
                     },
-                centered = true, fade = .20f, animateLoading = !fullVisual,
+                centered = true, fade = if (porcelain4k) .15f else .20f, animateLoading = !fullVisual,
             )
         }
 
@@ -1453,6 +1483,7 @@ internal fun PrismPlayer(
                 ProgressRail(
                     progress = { if (duration > 0) (transportClock.value.toFloat() / duration).coerceIn(0f, 1f) else 0f },
                     focused = progressFocused,
+                    scrubbing = scrubbing,
                     playing = playing && visible && controlsVisible,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1934,6 +1965,8 @@ private fun PlayerIcon(
     }
 }
 
+internal fun playbackStatusGlyph(paused: Boolean): String = if (paused) "pause" else "play"
+
 @Composable
 private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) {
     val c = LocalPrismColors.current
@@ -1947,7 +1980,7 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier
         hovered -> 0.45f
         else -> 0f
     }
-    val animMs = if (tier == AuraVisualTier.Lite || !motion) 0 else 160
+    val animMs = if (!motion) 0 else 160
     val focusAmt by animateFloatAsState(targetFocus, tween(animMs, easing = FastOutSlowInEasing), label = "play focus")
     val press = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
@@ -1963,7 +1996,7 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier
     val ringWidth = (1.3f + .9f * focusAmt).dp
     val ringColor = lerp(c.accent.copy(alpha = .46f), lerp(c.accent, c.foreground, .28f), focusAmt)
     val iconColor = if (c.isLight) c.onAccent else lerp(c.foreground, c.accent, focusAmt)
-    val iconFadeMs = if (motion && tier != AuraVisualTier.Lite) 120 else 0
+    val iconFadeMs = if (motion) 140 else 0
     Box(
         modifier.size(58.dp)
             .pointerHoverIcon(PointerIcon.Hand)
@@ -1989,9 +2022,9 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier
             }
             .clip(CircleShape)
             .clickable(onClick = {
-                if (motion && tier != AuraVisualTier.Lite) {
+                if (motion) {
                     scope.launch {
-                        press.snapTo(.93f)
+                        press.snapTo(.91f)
                         press.animateTo(1f, spring(dampingRatio = .6f, stiffness = Spring.StiffnessMediumLow))
                     }
                 }
@@ -2453,7 +2486,7 @@ private fun Immersion(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Glyph(if (paused) "play" else "pause", Modifier.size(11.dp), c.accent.copy(alpha = .85f))
+                    Glyph(playbackStatusGlyph(paused), Modifier.size(11.dp), c.accent.copy(alpha = .85f))
                     ClockText(clock, duration, forward = true)
                 }
                 Text(
@@ -2929,7 +2962,7 @@ private fun AmbientGallery(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Glyph(if (paused) "play" else "pause", Modifier.size(11.dp), c.accent.copy(alpha = .85f))
+                        Glyph(playbackStatusGlyph(paused), Modifier.size(11.dp), c.accent.copy(alpha = .85f))
                         ClockText(clock, duration, forward = true)
                     }
                     Text(
@@ -3862,7 +3895,7 @@ private fun RollingLyrics(
                 // each frame so the target finishes at the centre instead of drifting afterward.
                 state.scroll {
                     var previousFraction = 0f
-                    animate(0f, 1f, animationSpec = tween(scrollMs, easing = FastOutSlowInEasing)) { fraction, _ ->
+                    animate(0f, 1f, animationSpec = tween(scrollMs, easing = EditorialEaseOut)) { fraction, _ ->
                         val layout = state.layoutInfo
                         layout.visibleItemsInfo.firstOrNull { it.index == targetIndex }?.let { target ->
                             val error = target.offset + target.size / 2f -
@@ -3980,15 +4013,21 @@ private fun RollingLyricRow(
     val size = textSp.sp
     val leading = lineSp.sp
     val distance = abs(index - stage)
-    val scale = animateFloatAsState(if (current) 1f else if (distance <= 1) .84f else .78f,
-        tween(settleMs, easing = FastOutSlowInEasing), label = "lyric scale")
+    val targetScale = when {
+        current -> 1f
+        distance == 1 -> .86f
+        distance == 2 -> .80f
+        else -> .75f
+    }
+    val scale = animateFloatAsState(targetScale, tween(settleMs, easing = EditorialEaseOut), label = "lyric scale")
     val opacity = animateFloatAsState(when {
         current -> 1f
-        c.isLight && index < stage -> if (distance == 1) .54f else .38f
-        index < stage -> if (distance == 1) .28f else .16f
-        distance <= 1 -> if (c.isLight) .66f else .36f
-        else -> if (c.isLight) .46f else .22f
-    }, tween(settleMs), label = "lyric opacity")
+        c.isLight && index < stage -> when (distance) { 1 -> .52f; 2 -> .36f; else -> .26f }
+        index < stage -> when (distance) { 1 -> .30f; 2 -> .18f; else -> .12f }
+        distance == 1 -> if (c.isLight) .68f else .42f
+        distance == 2 -> if (c.isLight) .48f else .25f
+        else -> if (c.isLight) .34f else .16f
+    }, tween(settleMs, easing = EditorialEaseOut), label = "lyric opacity")
     val align = if (centered) TextAlign.Center else TextAlign.Start
     Column(Modifier.fillMaxWidth().graphicsLayer {
         scaleX = scale.value; scaleY = scale.value; alpha = opacity.value
@@ -4126,9 +4165,33 @@ fun PrismMiniPlayer(
    线尾拖一小段彗尾，接缝一颗会呼吸的点，播放时还有一道很淡的光沿已播段扫过去。
    这些都是叠加在「播到哪了」之上的细部，读数永远优先——所以轨道本体始终是平直的。 */
 @Composable
-internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Boolean, modifier: Modifier = Modifier, buffered: (() -> Float)? = null) {
+internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Boolean, modifier: Modifier = Modifier,
+    buffered: (() -> Float)? = null, scrubbing: Boolean = false,
+) {
     val c = LocalPrismColors.current
     val motion = LocalAuraMotion.current
+    // Isolate playhead invalidations from the artwork. No perpetual sweep during scrubbing or UHD playback.
+    if (scrubbing || LocalDeviceProfile.current.uhdWindow || !motion) {
+        Spacer(modifier.fillMaxHeight().graphicsLayer().drawWithCache {
+            val width = (if (focused || scrubbing) 3.dp else 2.dp).toPx()
+            val radius = (if (focused || scrubbing) 6.dp else 4.dp).toPx()
+            val track = c.foreground.copy(alpha = if (c.isLight) .18f else .22f)
+            val cached = c.foreground.copy(alpha = .36f)
+            onDrawBehind {
+                val y = size.height / 2f
+                val start = Offset(0f, y)
+                val head = Offset(size.width * progress().coerceIn(0f, 1f), y)
+                drawLine(track, start, Offset(size.width, y), width, StrokeCap.Round)
+                buffered?.let { read ->
+                    val end = size.width * read().coerceIn(0f, 1f)
+                    if (end > head.x) drawLine(cached, head, Offset(end, y), width, StrokeCap.Round)
+                }
+                drawLine(c.accent, start, head, width, StrokeCap.Round)
+                drawCircle(c.accent, radius, head)
+            }
+        })
+        return
+    }
     val thick by animateDpAsState(if (focused) 3.dp else 2.dp, tween(if (motion) 180 else 0), label = "rail thickness")
     val knob by animateDpAsState(if (focused) 13.dp else 7.dp, tween(if (motion) 180 else 0), label = "rail knob")
     val cycle = remember { mutableFloatStateOf(0f) }

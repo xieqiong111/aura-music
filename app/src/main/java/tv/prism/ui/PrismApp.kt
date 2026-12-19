@@ -523,6 +523,8 @@ internal fun MainActivity.PrismApp() {
 
         val fnNav = remember { FocusRequester() }
         val fnEntry = remember { FocusAnchor() }
+        val fnPages = remember { setOf("fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings") }
+        val fnFocusRestorer = remember { mutableStateOf<(suspend () -> Boolean)?>(null) }
         val fnTabs = remember { listOf("fnmusic" to fnNav, "fncatalog" to FocusRequester(),
             "fnsearch" to FocusRequester(), "fnmine" to FocusRequester()) }
         var fnDestination by remember { mutableStateOf<FnDestination?>(null) }
@@ -730,18 +732,32 @@ internal fun MainActivity.PrismApp() {
         LaunchedEffect(focusRecovery) {
             if (focusRecovery == 0) return@LaunchedEffect
             if (playerOpen || queueOpen || contentMenuOpen || importDialog || activeMv != null) return@LaunchedEffect
+            inputMode.requestKeyboardModeIfRemote(deviceProfile)
             val target = if (page == "search" && !searchSuggestionsVisible && searchResultsFocus.attached) searchResultsFocus
                 else entryFocus(page)
+            fun replayPendingKey() {
+                replayKey?.let { key ->
+                    replayKey = null
+                    replaying = true
+                    try { dispatchKeyEvent(KeyEvent(key)) } finally { replaying = false }
+                }
+            }
             repeat(6) {
                 withFrameNanos { }
                 if (target?.requestIfAttached() == true) {
-                    replayKey?.let { key ->
-                        replayKey = null
-                        replaying = true
-                        try { dispatchKeyEvent(KeyEvent(key)) } finally { replaying = false }
-                    }
+                    replayPendingKey()
                     return@LaunchedEffect
                 }
+            }
+            if (page in fnPages && fnFocusRestorer.value?.invoke() == true) {
+                replayPendingKey()
+                return@LaunchedEffect
+            }
+            if (runCatching { miniFocus.requestFocus() }.getOrDefault(false) ||
+                runCatching { activeTabFocus().requestFocus() }.getOrDefault(false)
+            ) {
+                replayPendingKey()
+                return@LaunchedEffect
             }
             replayKey = null
         }
@@ -1210,6 +1226,14 @@ internal fun MainActivity.PrismApp() {
             if (opener?.requestAfterScroll { } == true) return true
             repeat(3) { withFrameNanos { }; if (tryRequest(remembered)) return true }
             when (page) {
+                "fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings" -> {
+                    if (fnFocusRestorer.value?.invoke() == true) return true
+                    repeat(4) {
+                        withFrameNanos { }
+                        if (fnEntry.requestIfAttached()) return true
+                    }
+                    return false
+                }
                 "home" -> return homeBodyFocus.requestIfAttached()
                 "search" -> {
                     val index = searchFocusMemory.value?.second ?: 0
@@ -1266,14 +1290,25 @@ internal fun MainActivity.PrismApp() {
                 playerWasOpen = true
             }
             else if (playerWasOpen) {
-                withFrameNanos { }
+                inputMode.requestKeyboardModeIfRemote(deviceProfile)
+                repeat(2) { withFrameNanos { } }
                 /* Leaving the player for a subject page on purpose: that page owns the
                    focus handoff, so the mini player must not pull the remote back behind
                    the detail (which left the first Back with no focus owner). */
                 val enteringNewDetail = page == "discover" && browseItem != null && focusedBrowseGeneration != browseGeneration
                 if (!suppressMiniReturn && !enteringNewDetail && shouldAutoFocus()) {
-                    val restored = restorePlayerReturnFocus()
-                    if (!restored) miniFocus.requestFocus()
+                    var restored = restorePlayerReturnFocus()
+                    if (!restored) {
+                        repeat(4) {
+                            if (!restored) {
+                                withFrameNanos { }
+                                restored = runCatching { miniFocus.requestFocus() }.getOrDefault(false)
+                            }
+                        }
+                    }
+                    if (!restored) {
+                        runCatching { focusActiveTab() }
+                    }
                 }
                 suppressMiniReturn = false
                 playerOrigin = null
@@ -1972,7 +2007,7 @@ internal fun MainActivity.PrismApp() {
            even when 减少动效 is on. Only hidden background motion obeys the switch here. */
         CompositionLocalProvider(
             LocalAuraVisualTier provides visualTier,
-            LocalPrismColors provides rememberAnimatedPrismColors(theme, motionEnabled && visualTier != AuraVisualTier.Lite),
+            LocalPrismColors provides rememberAnimatedPrismColors(theme, motionEnabled),
             LocalAuraMotion provides (motionEnabled && !(playerScreenOff && screenOffSettled)),
             LocalPlaybackActive provides playbackActive,
             LocalMarqueeSuspended provides (repeatedDirection != KeyEvent.KEYCODE_UNKNOWN),
@@ -2068,6 +2103,7 @@ internal fun MainActivity.PrismApp() {
                                     if (playerOpen) return@launch
                                     if (entryFocus(page)?.requestIfAttached() == true) return@launch
                                 }
+                                if (page in fnPages && fnFocusRestorer.value?.invoke() == true) return@launch
                                 if (page == "home" && (radioCardFocus.requestIfAttached() || homeBodyFocus.requestIfAttached())) return@launch
                                 if (!playerOpen) focusActiveTab()
                             }
@@ -2079,18 +2115,25 @@ internal fun MainActivity.PrismApp() {
                         val pageReveal = remember { Animatable(1f) }
                         LaunchedEffect(page) {
                             if (page != "home") homeFocusMemory.value = null
-                            if (visualTier != AuraVisualTier.Lite && motionEnabled) {
-                                pageReveal.snapTo(if (navFocused) .84f else .65f)
-                                pageReveal.animateTo(1f, tween(130, easing = FastOutSlowInEasing))
+                            if (motionEnabled) {
+                                pageReveal.snapTo(if (navFocused) .88f else .72f)
+                                pageReveal.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
                             } else {
                                 pageReveal.snapTo(1f)
                             }
                         }
-                        Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageReveal.value }) {
+                        Box(Modifier.fillMaxSize().graphicsLayer {
+                            val p = pageReveal.value
+                            alpha = p
+                            translationY = (1f - p) * 6.dp.toPx()
+                        }) {
                         when (page) {
                             "fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings" -> AuraLibraryPage(
                                 Modifier.focusAnchor(fnEntry).focusProperties { up = navTabFocus }, page,
-                                fnDestination, { fnDestination = null }, { enterPage(it) })
+                                fnDestination, { fnDestination = null }, { enterPage(it) },
+                                onOpenPlayerOrigin = { playerOrigin = page to it },
+                                onRegisterFocusRestorer = { fnFocusRestorer.value = it },
+                                onOpenRadioMenu = { radioMenuOpen = true })
                             "home" -> HomePage(
                                 state = HomePageState(
                                     library = libraryState,
@@ -3273,6 +3316,16 @@ internal fun MainActivity.PrismApp() {
                            to the bottom the card has no node any more, so Up has to scroll its row
                            back before the remembered requester can take the remote. */
                         upRestore = when {
+                            page in fnPages -> {
+                                {
+                                    pageScope.launch {
+                                        if (fnFocusRestorer.value?.invoke() != true && !fnEntry.requestIfAttached()) {
+                                            runCatching { focusActiveTab() }
+                                        }
+                                    }
+                                    true
+                                }
+                            }
                             page == "home" -> {
                                 {
                                     val remembered = homeFocusMemory.value
@@ -3392,11 +3445,11 @@ internal fun MainActivity.PrismApp() {
                 StatusOverlay({ status }) { page == "search" && busy }
             }
             }
-            val playerMotion = motionEnabled && visualTier != AuraVisualTier.Lite
+            val playerMotion = motionEnabled
             AnimatedVisibility(
                 visible = playerOpen,
                 enter = fadeIn(tween(if (playerMotion) 220 else 0, easing = FastOutSlowInEasing)) +
-                    scaleIn(tween(if (playerMotion) 240 else 0, easing = FastOutSlowInEasing), initialScale = .975f),
+                    scaleIn(tween(if (playerMotion) 240 else 0, easing = FastOutSlowInEasing), initialScale = .965f),
                 exit = fadeOut(tween(if (playerMotion) 150 else 0, easing = FastOutSlowInEasing)) +
                     scaleOut(tween(if (playerMotion) 160 else 0, easing = FastOutSlowInEasing), targetScale = .985f),
             ) {
@@ -3432,7 +3485,7 @@ internal fun MainActivity.PrismApp() {
                                 val mutation by fnRepo.mutationVersion.collectAsState()
                                 remember(song, mutation) { fnRepo.isFavorite(song) }
                             } else song != null && libraryState.favorites.any { it.key == song.key }
-                            val playerAudioBadges = remember(streamFacts, auraBadgeRuntime, streamSong?.key, playingQuality, quality, durationMs / 1000L) {
+                            val playerAudioBadges = remember(streamFacts, auraBadgeRuntime, streamSong?.key, readySpec, playingQuality, quality, durationMs / 1000L) {
                                 currentAudioBadges(streamSong)
                             }
                             PrismPlayer(song, visibleLyrics, lyricStatus, { positionMs }, durationMs, playing, playMode,
@@ -3522,7 +3575,7 @@ internal fun MainActivity.PrismApp() {
                                 ladder = ladder,
                                 /* 本地文件没有可切换的音质，pluginId 是 "local"。行要置灰，而不是
                                    摆一排按了没反应的箭头。 */
-                                qualityEnabled = (playbackSong() ?: song)?.pluginId?.let { it != "local" } ?: false,
+                                qualityEnabled = (playbackSong() ?: song)?.pluginId?.let { it != "local" && it != FnMusic.ID } ?: false,
                                 qualitySwitching = qualitySwitching,
                                 qualityNotice = qualityNotice,
                                 onSelectQuality = { tier -> switchQuality(tier) },
@@ -3614,14 +3667,29 @@ internal fun MainActivity.PrismApp() {
                         }
                     }
                 }
-                PrismActionMenu("极光电台",
+                val isFnRoamContext = page in fnPages || queue.getOrNull(queueIndex)?.pluginId == FnMusic.ID
+                PrismActionMenu(if (isFnRoamContext) "飞牛漫游" else "极光电台",
                     if (radioStatus.contains("暂") || radioStatus.contains("失败")) radioStatus
-                    else if (playerOpen) "保留当前歌曲和进度，为接下来的队列穿插新发现" else "从收藏与常听出发，穿插榜单和推荐歌单中的曲目",
+                    else if (isFnRoamContext) {
+                        if (playerOpen) "保留当前歌曲，从飞牛曲库继续无限漫游" else "随机探索飞牛曲库，播至队尾自动续播"
+                    } else if (playerOpen) "保留当前歌曲和进度，为接下来的队列穿插新发现"
+                    else "从收藏与常听出发，穿插榜单和推荐歌单中的曲目",
                     onDismiss = { closeRadioMenu() }, actions = buildList {
-                        add(PrismMenuAction(if (ActiveQueue.radio) "更换接下来的歌曲" else "开启电台", "radio") {
+                        add(PrismMenuAction(
+                            if (ActiveQueue.radio) {
+                                if (isFnRoamContext) "换一批漫游歌曲" else "更换接下来的歌曲"
+                            } else {
+                                if (isFnRoamContext) "开启飞牛漫游" else "开启电台"
+                            },
+                            "radio",
+                        ) {
                             closeRadioMenu(); startRadio(restart = true, keepCurrent = playerOpen || ActiveQueue.radio)
                         })
-                        if (ActiveQueue.radio) add(PrismMenuAction("退出极光电台", "close", description = "保留当前队列") {
+                        if (ActiveQueue.radio) add(PrismMenuAction(
+                            if (isFnRoamContext) "退出飞牛漫游" else "退出极光电台",
+                            "close",
+                            description = "保留当前队列",
+                        ) {
                             leaveRadio(); saveResume(); closeRadioMenu()
                         })
                     })
@@ -3653,8 +3721,14 @@ internal fun MainActivity.PrismApp() {
                     radarEndless && playMode == PlaybackMode.SHUFFLE && order.indexOf(queueIndex) >= order.lastIndex -> null
                     else -> queue[nextIndex(1)]
                 }
+                val fnMutation by fnRepo.mutationVersion.collectAsState()
+                val queueFavorites = remember(libraryState.favorites, queue, fnMutation) {
+                    val base = libraryState.favorites.filterNot { it.pluginId == FnMusic.ID }.toMutableList()
+                    val fnFavs = queue.filter { it.pluginId == FnMusic.ID && fnRepo.isFavorite(it) }
+                    base + fnFavs.distinctBy { it.key }
+                }
                 QueueDialog(queue, order, queueIndex, following, ActiveQueue.radio,
-                    libraryState.favorites, queuePlaybackFocus, queueRootFocus, ::detailFocus, motionEnabled,
+                    queueFavorites, queuePlaybackFocus, queueRootFocus, ::detailFocus, motionEnabled,
                     mvCapableIds = mvCapableIds,
                     partyRequesters = partyRequesters,
                     personalRadarActive = radarEndless,

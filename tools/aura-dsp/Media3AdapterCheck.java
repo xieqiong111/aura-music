@@ -21,6 +21,7 @@ public final class Media3AdapterCheck {
         for(int i=0;i<4800;i++){int now=o.getShort();ck(o.getShort()==now,"stereo changed");maxStep=Math.max(maxStep, Math.abs(now-last));last=now;}
         near(last,10000*Math.pow(10,-.6),1,"target after transition");ck(maxStep<=9,"gain changed abruptly");System.out.println("PASS live -12 dB transition: max sample delta "+maxStep+"/32768 (20 ms)");
         p.setPreset(new DspPreset(Collections.emptyList(),12));p.configure(new AudioProcessor.AudioFormat(44100,1,C.ENCODING_PCM_FLOAT));p.flush();
+        p.spectrumDb(32); // Arm on-demand spectrum tap before feeding audio.
         b=buf(4*4096);for(int i=0;i<4096;i++)b.putFloat((float)(.8*Math.sin(2*Math.PI*1000*i/44100)));b.flip();p.queueInput(b);
         o=p.getOutput();while(o.hasRemaining())ck(Math.abs(o.getFloat())<=1,"overload unbounded");
         DspMeters m=p.meters();ck(m.channels==1&&m.sampleRate==44100&&m.clippedSamples>100&&m.peak>3&&m.rms>1,"meter");

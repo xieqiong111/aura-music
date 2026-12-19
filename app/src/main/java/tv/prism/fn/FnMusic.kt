@@ -197,6 +197,14 @@ class FnMusic private constructor(
         if(r.code != 401 && r.code !in setOf(502, 503, 504)) return r
         r.close(); s=recover(id,s.getString("token")); return once()
     }
+    suspend fun roamBatch(count: Int = 12, excludeKeys: Set<String> = emptySet()): List<Song> = withContext(Dispatchers.IO) {
+        val id = activeId ?: throw IOException("请先连接飞牛音乐")
+        val tracks = roamBatchSync(id, count.coerceIn(2, 30), excludeKeys)
+        tracks.forEach { song ->
+            favoriteOverrides[favoriteKey(song)]?.let { song.data.put("fnFavorite", it) }
+        }
+        tracks
+    }
     suspend fun browse(kind:FnKind,page:Int=1,query:String="",parent:String="",forceRefresh:Boolean=false):FnPage = withContext(Dispatchers.IO) {
         val id=activeId ?: throw IOException("请先连接飞牛音乐"); require(page in 1..100000 && query.length<=512 && parent.length<=4096)
         val result = if (!forceRefresh) {
@@ -270,8 +278,8 @@ class FnMusic private constructor(
         }
     }
     suspend fun lyrics(song:Song):String?=lyricParts(song)?.text
-    // Parent calls on source resolution, not for every browse row. Optional metadata cannot block playback on failure.
-    internal suspend fun prepare(song:Song):JSONObject {
+    // Catalog details are optional. Only query them after the current stream is ready.
+    internal suspend fun enrichSourceSpec(song:Song) {
         val (server,guid)=origin(song)
         if((song.data.optJSONObject("fnSource")?.length() ?: 0)==0 && !song.data.optBoolean("fnSpecChecked")) {
             val meta=try {withContext(Dispatchers.IO){api(server,"track/metadata",mapOf("guid" to guid))}} catch(e:kotlinx.coroutines.CancellationException){throw e} catch(_:IOException){null}
@@ -283,7 +291,6 @@ class FnMusic private constructor(
             }
             song.data.put("fnSpecChecked",true)
         }
-        return mediaSource(song)
     }
     suspend fun favorite(song:Song,enabled:Boolean):Unit = withContext(Dispatchers.IO) {
         val (id,guid)=origin(song); api(id,if(enabled) "favorite-track/create" else "favorite-track/delete",body=JSONObject().put("trackGUID",guid))

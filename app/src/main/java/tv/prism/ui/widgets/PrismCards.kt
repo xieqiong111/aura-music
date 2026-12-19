@@ -272,7 +272,7 @@ fun PrismCheckmark(checked: Boolean, modifier: Modifier = Modifier, size: Dp = 2
 /** A recommended sheet: same tile as a song card, but the subtitle is the source. */
 @Composable
 fun PrismSheetCard(title: String, artwork: String, subtitle: String, modifier: Modifier = Modifier,
-                   selected: Boolean? = null, portrait: Boolean = false, onLongPress: (() -> Unit)? = null, shelfFocused: Boolean? = null, onShelfFocusChanged: (Boolean) -> Unit = {}, artworkIcon: String? = null, onClick: () -> Unit) {
+                   selected: Boolean? = null, portrait: Boolean = false, onLongPress: (() -> Unit)? = null, shelfFocused: Boolean? = null, onShelfFocusChanged: (Boolean) -> Unit = {}, artworkIcon: String? = null, compactCaption: Boolean = false, onClick: () -> Unit) {
     val c = LocalPrismColors.current
     val tier = LocalAuraVisualTier.current
     var focused by remember { mutableStateOf(false) }
@@ -319,6 +319,12 @@ fun PrismSheetCard(title: String, artwork: String, subtitle: String, modifier: M
             if (selected != null) PrismCheckmark(selected, Modifier.align(Alignment.TopEnd).padding(6.dp), 22.dp)
         }
         Spacer(Modifier.height(8.dp))
+        if (compactCaption) {
+            Text(title, color = c.foreground, fontSize = 14.sp, lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().focusedMarquee(highlighted), textAlign = TextAlign.Center)
+            return@Column
+        }
         // Keep the caption together; short titles leave space below the source, not between.
         val captionHeight = prismSheetCaptionHeight()
         Column(
@@ -798,7 +804,8 @@ fun PrismTrackHeader(modifier: Modifier = Modifier, managing: Boolean = false) {
 @Composable
 fun PrismTrackRow(song: Song, index: Int, onClick: () -> Unit, modifier: Modifier = Modifier, current: Boolean = false,
                   qualityTag: String? = null, showMv: Boolean = true, favorite: Boolean = false, onFocus: () -> Unit = {}, onLongPress: (() -> Unit)? = null,
-                  selected: Boolean? = null, showAlbum: Boolean = true, highlight: String = "", showSource: Boolean = true) {
+                  selected: Boolean? = null, showAlbum: Boolean = true, highlight: String = "", showSource: Boolean = true,
+                  rowHeight: Dp = 56.dp, showDuration: Boolean = false) {
     val c = LocalPrismColors.current
     val touchFirst = LocalDeviceProfile.current.touchFirst
     var focused by remember { mutableStateOf(false) }
@@ -806,7 +813,7 @@ fun PrismTrackRow(song: Song, index: Int, onClick: () -> Unit, modifier: Modifie
     val rowHovered by rowInteraction.collectIsHoveredAsState()
     val lit = focused || current || selected == true
     Row(
-        modifier.fillMaxWidth().height(56.dp)
+        modifier.fillMaxWidth().height(rowHeight)
             .hoverable(rowInteraction)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
             .prismRowVisual(
@@ -814,24 +821,29 @@ fun PrismTrackRow(song: Song, index: Int, onClick: () -> Unit, modifier: Modifie
                 persistentLight = if (selected == true) .85f else if (current) .45f else 0f,
                 cornerRadius = 10.dp,
             )
+            .then(if (showDuration) Modifier.drawBehind {
+                if (!lit) drawLine(c.line.copy(alpha = .50f),
+                    Offset(46.dp.toPx(), size.height - 1f), Offset(size.width - 12.dp.toPx(), size.height - 1f),
+                    strokeWidth = .5.dp.toPx())
+            } else Modifier)
             .tvClickable(onClick, onLongPress)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected != null) Box(Modifier.width(ColIndex)) { PrismCheckmark(selected, Modifier.align(Alignment.CenterStart)) }
         else if (current) Box(Modifier.width(ColIndex)) { NowPlayingBars(c.accent) }
-        else Text("%02d".format(index + 1), Modifier.width(ColIndex), color = if (lit) c.accent else c.muted, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+        else Text(remember(index) { (index + 1).toString().padStart(2, '0') }, Modifier.width(ColIndex), color = if (lit) c.accent else c.muted, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
         CoverArt(song, Modifier.size(ColCover), 8.dp, sampleSize = 128)
         Spacer(Modifier.width(ColGap))
         Column(Modifier.weight(1.5f).padding(end = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(trackMatchText(song.title, highlight, c.accent), color = c.foreground, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(trackMatchText(song.title, highlight, c.accent), color = c.foreground, fontSize = if (showDuration) 16.sp else 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).focusedMarquee(focused))
                 if (song.isVip) { Spacer(Modifier.width(6.dp)); VipBadge() }
             }
-            Text(trackMatchText(song.artist.ifBlank { "未知" }, highlight, c.accent), color = c.muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(trackMatchText(song.artist.ifBlank { "未知" }, highlight, c.accent), color = c.muted, fontSize = if (showDuration) 13.sp else 12.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (showAlbum) Text(song.album.ifBlank { "—" }, Modifier.weight(1f), color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (showAlbum) Text(song.album.ifBlank { "—" }, Modifier.weight(1f), color = c.muted, fontSize = if (showDuration) 13.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.width(ColFav), contentAlignment = Alignment.Center) {
             if (favorite) {
                 Glyph(
@@ -855,14 +867,19 @@ fun PrismTrackRow(song: Song, index: Int, onClick: () -> Unit, modifier: Modifie
                 }
             }
         }
-        val tagWidth = if (showSource) ColQuality else ColSource + ColQuality
+        val tagWidth = if (showDuration) 126.dp else if (showSource) ColQuality else ColSource + ColQuality
         if (qualityTag != null) {
             Box(Modifier.width(tagWidth), contentAlignment = Alignment.CenterEnd) {
                 Box(Modifier.border(1.dp, c.accent.copy(alpha = .42f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 2.dp)) {
-                    Text(qualityTag, color = c.accent, fontSize = 10.sp, letterSpacing = .4.sp, maxLines = 1)
+                    Text(qualityTag, color = c.accent, fontSize = if (showDuration) 11.sp else 10.sp, letterSpacing = .4.sp, maxLines = 1)
                 }
             }
         } else Spacer(Modifier.width(tagWidth))
+        if (showDuration) {
+            Text(remember(song) { song.durationLabel }, Modifier.width(62.dp), color = c.muted,
+                fontSize = 13.sp, maxLines = 1, textAlign = TextAlign.End,
+                style = TextStyle(fontFeatureSettings = "tnum"))
+        }
         Box(Modifier.width(ColMore), contentAlignment = Alignment.CenterEnd) {
             if (onLongPress != null && selected == null && (touchFirst || rowHovered)) {
                 val currentLongPress by rememberUpdatedState(onLongPress)

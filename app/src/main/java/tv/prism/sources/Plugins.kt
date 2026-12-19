@@ -579,7 +579,7 @@ class Plugins(private val context: Context, val client: PluginClient) {
         quality: String,
         refresh: Boolean = false,
     ): MediaSourceResolution {
-        if (plugin.id == tv.prism.fn.FnMusic.ID) return MediaSourceResolution(tv.prism.fn.FnMusic.get(context).prepare(song), false)
+        if (plugin.id == tv.prism.fn.FnMusic.ID) return MediaSourceResolution(tv.prism.fn.FnMusic.mediaSource(song), false)
         val cacheRevision = mediaCache.revision(plugin.id)
         if (!refresh) {
             mediaCache.read(plugin, song, quality, mediaCacheClock())?.let { cached ->

@@ -30,10 +30,43 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Check or enable GitHub Pages
+        id: pages_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/pages")
+          if [ "$code" = "200" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          create_code=$(curl -sS -o /tmp/pages-resp.json -w "%{http_code}" \
+            -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -d '{"build_type":"workflow"}' \
+            "https://api.github.com/repos/${{ github.repository }}/pages")
+          if [ "$create_code" = "200" ] || [ "$create_code" = "201" ] || [ "$create_code" = "409" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GitHub Pages is not available for this repository (HTTP $create_code; private repositories require GitHub Pro/Team/Enterprise or public visibility). Skipping site deployment."
+            {
+              echo "### GitHub Pages deployment skipped"
+              echo "Repository \`${{ github.repository }}\` returned HTTP \`$create_code\` when checking/enabling GitHub Pages."
+              echo "Private repositories require GitHub Pro/Team/Enterprise (or public visibility) to publish Pages. Once enabled, pushes touching \`site/**\` will deploy automatically."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+        if: steps.pages_check.outputs.enabled == 'true'
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        if: steps.pages_check.outputs.enabled == 'true'
         with:
           path: site
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.pages_check.outputs.enabled == 'true'
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

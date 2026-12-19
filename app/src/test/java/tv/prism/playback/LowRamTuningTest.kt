@@ -40,7 +40,11 @@ class LowRamTuningTest {
 
         val fourGb = resolveLoadControlProfile(totalRamBytes = 3_800L * mib, memoryClassMb = 192, isLowRamDevice = false)
         assertEquals(12 * 1024 * 1024, fourGb.targetBufferBytes)
-        assertEquals(3_000, fourGb.backBufferMs)
+        assertEquals(12_000, fourGb.backBufferMs)
+        assertEquals(500, twoGb.bufferForPlaybackMs)
+        assertEquals(500, fourGb.bufferForPlaybackMs)
+        assertEquals(2_500, twoGb.bufferForPlaybackAfterRebufferMs)
+        assertEquals(3_000, fourGb.bufferForPlaybackAfterRebufferMs)
         assertEquals(12_000, fourGb.minBufferMs)
         assertEquals(30_000, fourGb.maxBufferMs)
 
