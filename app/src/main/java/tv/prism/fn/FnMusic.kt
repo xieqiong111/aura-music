@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
 import org.json.JSONArray
@@ -85,52 +86,66 @@ class FnMusic private constructor(
         if(token.isBlank() || token.length>65536) throw IOException("登录未返回有效会话")
         s.put("token",token)
     }
-    suspend fun connect(label:String,address:String,username:String,password:String,allowPrivateHttp:Boolean=false):FnServer = withContext(Dispatchers.IO) {
-        require(username.trim().isNotEmpty() && username.length<=512 && password.isNotEmpty() && password.length<=4096)
-        val input=wire.input(address,allowPrivateHttp)
-        val (base,mode)=wire.endpoint(input)
-        val id=UUID.randomUUID().toString()
-        val saved=JSONObject().put("label",label.trim().take(100).ifEmpty { input.host }).put("input",input.toString())
-            .put("username",username.trim()).put("digest",password.sha256()).put("device",UUID.randomUUID().toString().replace("-",""))
-            .put("base",base.toString()).put("relay",mode)
-        login(saved)
-        wire.json(wire.request(wire.api(base,"user/me"),token=saved.getString("token"),relay=mode))
-        vault.access(true) { it.put(id,saved).put("active",id) }
-        bumpMutation()
-        FnServer(id,saved.getString("label"),input.toString(),saved.getString("username"))
+    internal class Connection(val input: HttpUrl, val base: HttpUrl, val relay: Boolean)
+
+    private fun resolve(input: HttpUrl): Connection {
+        val (base, relay) = wire.endpoint(input)
+        return Connection(input, base, relay)
     }
-    suspend fun updateServer(
-        id: String,
-        label: String,
-        address: String,
-        username: String,
-        password: String? = null,
-        allowPrivateHttp: Boolean = false
+
+    internal suspend fun discover(address: String, allowPrivateHttp: Boolean): Connection =
+        withContext(Dispatchers.IO) {
+            val connection = resolve(wire.input(address, allowPrivateHttp))
+            // FN Connect activation has already verified the music page.
+            if (connection.input.host != "fnos.net") wire.probe(connection.base)
+            connection
+        }
+
+    suspend fun connect(
+        label: String, address: String, username: String, password: String, allowPrivateHttp: Boolean = false
     ): FnServer = withContext(Dispatchers.IO) {
-        require(username.trim().isNotEmpty() && username.length <= 512)
-        if (!password.isNullOrEmpty()) require(password.length <= 4096)
-        val existing = snapshot(id)
-        val input = wire.input(address, allowPrivateHttp)
-        val (base, mode) = wire.endpoint(input)
-        val digest = if (!password.isNullOrEmpty()) password.sha256() else existing.getString("digest")
-        val updated = JSONObject()
-            .put("label", label.trim().take(100).ifEmpty { input.host })
-            .put("input", input.toString())
-            .put("username", username.trim())
-            .put("digest", digest)
-            .put("device", existing.optString("device").ifBlank { UUID.randomUUID().toString().replace("-", "") })
-            .put("base", base.toString())
-            .put("relay", mode)
-            .put("cacheMiB", existing.optInt("cacheMiB", 0))
-        login(updated)
-        wire.json(wire.request(wire.api(base, "user/me"), token = updated.getString("token"), relay = mode))
+        saveConnection(resolve(wire.input(address, allowPrivateHttp)), null, label, username, password)
+    }
+
+    suspend fun updateServer(
+        id: String, label: String, address: String, username: String,
+        password: String? = null, allowPrivateHttp: Boolean = false
+    ): FnServer = withContext(Dispatchers.IO) {
+        saveConnection(resolve(wire.input(address, allowPrivateHttp)), id, label, username, password)
+    }
+
+    // Use the exact route shown to the user. Never forward an old digest to a different destination.
+    internal suspend fun saveConnection(
+        connection: Connection, editId: String?, label: String, username: String, password: String?
+    ): FnServer = withContext(Dispatchers.IO) {
+        require(username.isNotBlank() && username.length <= 512 && password.orEmpty().length <= 4096) {
+            "请检查飞牛音乐账号和密码的长度"
+        }
+        val existing = editId?.let(::snapshot)
+        val input = connection.input
+        val digest = if (!password.isNullOrEmpty()) password.sha256() else {
+            require(existing != null && FnAddress.canReuse(existing.getString("input"), input)) {
+                "更换服务器后请重新输入密码"
+            }
+            existing.getString("digest")
+        }
+        val id = editId ?: UUID.randomUUID().toString()
+        val saved = JSONObject()
+            .put("label", label.trim().take(100).ifEmpty { FnAddress.name(input) })
+            .put("input", input.toString()).put("username", username.trim()).put("digest", digest)
+            .put("device", existing?.optString("device").orEmpty().ifBlank { UUID.randomUUID().toString().replace("-", "") })
+            .put("base", connection.base.toString()).put("relay", connection.relay)
+            .put("cacheMiB", existing?.optInt("cacheMiB", 0) ?: 0)
+        login(saved)
+        wire.json(wire.request(wire.api(connection.base, "user/me"), token = saved.getString("token"), relay = connection.relay))
         vault.access(true) { all ->
-            if (all.optJSONObject(id) == null) throw IOException("服务器已移除")
-            all.put(id, updated)
+            if (editId != null && all.optJSONObject(id) == null) throw IOException("服务器已移除")
+            all.put(id, saved)
+            if (editId == null) all.put("active", id)
         }
         metadataCache.invalidateServer(id)
         bumpMutation()
-        FnServer(id, updated.getString("label"), input.toString(), updated.getString("username"))
+        FnServer(id, saved.getString("label"), input.toString(), saved.getString("username"))
     }
     // Rotate by authenticated re-login (no documented refresh-token endpoint). Never replay a mutation.
     private fun recover(id:String,old:String):JSONObject = synchronized(sessions.getOrPut(id){Any()}) {
@@ -161,10 +176,10 @@ class FnMusic private constructor(
             }
         }
     }
-    internal fun openResource(id:String,item:String,cover:Boolean,range:String?=null):Response {
+    internal fun openResource(id:String,item:String,cover:Boolean,range:String?=null,largeCover:Boolean=false):Response {
         require(item.isNotBlank() && item.length<=2048); var s=snapshot(id)
         val path=if(cover) "static/cover" else "track/stream"
-        val p=if(cover) mapOf("coverId" to item,"size" to "512") else mapOf("guid" to item)
+        val p=if(cover) mapOf("coverId" to item, "size" to if (largeCover) "1024" else "512") else mapOf("guid" to item)
         fun once():Response {
             val base=s.getString("base").toHttpUrl();val token=s.getString("token");val relay=s.optBoolean("relay")
             val request=wire.request(wire.api(base,path,p),token=token,relay=relay,range=range)
@@ -300,7 +315,9 @@ class FnMusic private constructor(
     suspend fun reportPlayed(song:Song):Unit=withContext(Dispatchers.IO) {
         val (id,guid)=origin(song)
         val event=JSONObject().put("eventType","track_play").put("occurredAt",System.currentTimeMillis()).put("payload",JSONObject().put("trackGUID",guid))
-        api(id,"event/report",body=JSONObject().put("events",JSONArray().put(event))); Unit
+        api(id,"event/report",body=JSONObject().put("events",JSONArray().put(event)))
+        metadataCache.invalidateKinds(id, FnKind.RECENT_PLAYED, FnKind.MOST_PLAYED)
+        Unit
     }
     companion object {
         const val ID="aura-fnmusic"
@@ -329,6 +346,11 @@ class FnMusic private constructor(
             }.also { instance = it }
         }
         val plugin:Plugin get()=Plugin(ID,"","",JSONObject().put("platform","飞牛音乐").put("name","飞牛音乐").put("version","1.0.0").put("media",true).put("lyric",true).put("metadataSchema",999).put("search",true).put("albumInfo",true).put("artistWorks",true).put("sheetInfo",true).put("supportedSearchType",JSONArray(listOf("music","album","artist","playlist"))),JSONObject())
+        // A distinct Coil URL keeps a thumbnail from satisfying a large sleeve request.
+        internal fun largeCoverUrl(url: String): String? {
+            if (!url.startsWith("https://$HOST/cover/") || '?' in url || '#' in url) return null
+            return "$url?size=1024"
+        }
         internal fun link(type:String,id:String,guid:String):String = "https://$HOST/".toHttpUrl().newBuilder().addPathSegment(type).addPathSegment(id).addPathSegment(guid).build().toString()
         internal fun origin(song:Song):Pair<String,String> {
             val s=song.data; require(song.pluginId==ID && s.s("fnServer").isNotEmpty() && s.s("fnGuid").isNotEmpty())

@@ -581,7 +581,22 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
             }
             drawContent()
             if (amount > 0.005f) {
-                if (tier == AuraVisualTier.Lite) {
+                if (c.isLight) {
+                    // A white separation line keeps the ring visible on a filled primary button.
+                    val stroke = 2.dp.toPx()
+                    drawRoundRect(ringColor.copy(alpha = amount),
+                        topLeft = Offset(stroke / 2, stroke / 2),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        cornerRadius = radius, style = Stroke(stroke))
+                    if (ring != null) {
+                        val inset = stroke * 1.25f
+                        drawRoundRect(c.panel.copy(alpha = amount),
+                            topLeft = Offset(inset, inset),
+                            size = Size(size.width - 2 * inset, size.height - 2 * inset),
+                            cornerRadius = CornerRadius((radius.x - inset).coerceAtLeast(0f)),
+                            style = Stroke(stroke / 2))
+                    }
+                } else if (tier == AuraVisualTier.Lite) {
                     val stroke = 2.dp.toPx()
                     drawRoundRect(
                         color = ringColor.copy(alpha = amount),
@@ -666,8 +681,8 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
             val washAmt = if (tier == AuraVisualTier.Lite || focused) washTarget else washEmphasis
             val radius = CornerRadius(cornerRadius.toPx())
             if (washAmt > 0.005f) {
-                if (tier == AuraVisualTier.Lite) {
-                    drawRoundRect(tint.copy(alpha = .11f * washAmt), cornerRadius = radius)
+                if (c.isLight || tier == AuraVisualTier.Lite) {
+                    drawRoundRect(tint.copy(alpha = (if (c.isLight) .085f else .11f) * washAmt), cornerRadius = radius)
                 } else {
                     drawRoundRect(
                         brush = Brush.horizontalGradient(

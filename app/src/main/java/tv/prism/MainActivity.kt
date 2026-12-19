@@ -177,6 +177,8 @@ import tv.prism.ui.LocalPrismDensity
 import tv.prism.ui.PrismApp
 import tv.prism.ui.resolveDeviceProfile
 import tv.prism.ui.resolveEffectiveDensity
+import tv.prism.ui.isConstrainedRamDevice
+import tv.prism.ui.isUhdWindow
 import tv.prism.ui.widgets.LocalPrismColors
 import tv.prism.ui.widgets.prismColors
 import tv.prism.ui.widgets.PrismBackground
@@ -700,9 +702,20 @@ class MainActivity : ComponentActivity() {
         if (!art.startsWith("http://") && !art.startsWith("https://") && !art.startsWith("content://")) return
         prefetchedArtKey = "${song.key}|$art"
         val loader = coil.Coil.imageLoader(this)
+        val constrained = isConstrainedRamDevice(this)
         val fullArt = tv.prism.sources.ArtworkUrls.highResOrNull(art) ?: art
-        loader.enqueue(coil.request.ImageRequest.Builder(this).data(fullArt).memoryCacheKey("$fullArt#full").build())
-        loader.enqueue(coil.request.ImageRequest.Builder(this).data(art).size(96).allowHardware(false).build())
+        val fullSize = if (constrained) 512 else 1024
+        loader.enqueue(
+            coil.request.ImageRequest.Builder(this)
+                .data(fullArt)
+                .size(fullSize)
+                .precision(coil.size.Precision.INEXACT)
+                .memoryCacheKey("$fullArt#full")
+                .build()
+        )
+        if (!constrained) {
+            loader.enqueue(coil.request.ImageRequest.Builder(this).data(art).size(96).allowHardware(false).build())
+        }
     }
 
     private fun statusForLyric(payload: LyricPayload?, parsed: List<LyricLine>): LyricStatus = when {
@@ -1384,10 +1397,13 @@ class MainActivity : ComponentActivity() {
             val baseDensity = LocalDensity.current
             val containerSize = LocalWindowInfo.current.containerSize
             val profile = remember(config, containerSize) {
-                resolveDeviceProfile(this@MainActivity, config).also { activeDeviceProfile = it }
+                val device = resolveDeviceProfile(this@MainActivity, config)
+                device.copy(uhdWindow = device.isTv && containerSize.isUhdWindow()).also { activeDeviceProfile = it }
             }
-            val effectiveDensity = remember(profile, baseDensity, config) {
-                resolveEffectiveDensity(this@MainActivity, profile, baseDensity)
+            val effectiveDensity = remember(profile, baseDensity, config, containerSize) {
+                // TV apps can have a 1080p window even with a UHD panel.
+                if (profile.isTv) resolveEffectiveDensity(this@MainActivity, profile, baseDensity, containerSize)
+                else resolveEffectiveDensity(this@MainActivity, profile, baseDensity)
             }
             val prismDensityOverride = if (kotlin.math.abs(effectiveDensity.density - baseDensity.density) > 0.001f) effectiveDensity else null
             LaunchedEffect(profile.isTv) {
@@ -3699,7 +3715,8 @@ class MainActivity : ComponentActivity() {
                 quality = playingQuality.ifBlank { tierFor(stream) },
                 streamFormat = streamFormat, mode = playMode.id, radioActive = ActiveQueue.radio,
                 streamBadges = badgeList,
-                favorite = current != null && libraryState.favorites.any { it.key == current.key },
+                favorite = if (current?.pluginId == tv.prism.fn.FnMusic.ID) tv.prism.fn.FnMusic.get(this@MainActivity).isFavorite(current)
+                    else current != null && libraryState.favorites.any { it.key == current.key },
                 qualities = qualities, phase = playbackPhase,
                 advancing = mvState?.advancing ?: (playbackPhase == PlaybackPhase.Ready && playbackActive && activeMv == null),
                 seekable = mvState?.seekable ?: streamSeekable,
@@ -3880,7 +3897,7 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayback(); return true }
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (!pauseRecoveryIfPending()) controller?.pause(); return true }
                 KeyEvent.KEYCODE_MEDIA_PLAY -> { resumePlayback(); return true }
-                KeyEvent.KEYCODE_SEARCH -> { page = "search"; return true }
+                KeyEvent.KEYCODE_SEARCH -> { page = "fnsearch"; playerOpen = false; return true }
                 /* Remotes have a MENU key that long-press does not cover. The queue is the
                    thing with no other one-press door on the home page. */
                 KeyEvent.KEYCODE_MENU -> {

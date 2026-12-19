@@ -798,7 +798,7 @@ fun PrismTrackHeader(modifier: Modifier = Modifier, managing: Boolean = false) {
 @Composable
 fun PrismTrackRow(song: Song, index: Int, onClick: () -> Unit, modifier: Modifier = Modifier, current: Boolean = false,
                   qualityTag: String? = null, showMv: Boolean = true, favorite: Boolean = false, onFocus: () -> Unit = {}, onLongPress: (() -> Unit)? = null,
-                  selected: Boolean? = null, showAlbum: Boolean = true, highlight: String = "") {
+                  selected: Boolean? = null, showAlbum: Boolean = true, highlight: String = "", showSource: Boolean = true) {
     val c = LocalPrismColors.current
     val touchFirst = LocalDeviceProfile.current.touchFirst
     var focused by remember { mutableStateOf(false) }
@@ -841,7 +841,7 @@ fun PrismTrackRow(song: Song, index: Int, onClick: () -> Unit, modifier: Modifie
                 )
             }
         }
-        Box(Modifier.width(ColSource), contentAlignment = Alignment.CenterStart) {
+        if (showSource) Box(Modifier.width(ColSource), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PlatformIcon(song.platform, Modifier.size(18.dp))
                 if (showMv && song.hasMv) {
@@ -855,13 +855,14 @@ fun PrismTrackRow(song: Song, index: Int, onClick: () -> Unit, modifier: Modifie
                 }
             }
         }
+        val tagWidth = if (showSource) ColQuality else ColSource + ColQuality
         if (qualityTag != null) {
-            Box(Modifier.width(ColQuality), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.width(tagWidth), contentAlignment = Alignment.CenterEnd) {
                 Box(Modifier.border(1.dp, c.accent.copy(alpha = .42f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 2.dp)) {
                     Text(qualityTag, color = c.accent, fontSize = 10.sp, letterSpacing = .4.sp, maxLines = 1)
                 }
             }
-        } else Spacer(Modifier.width(ColQuality))
+        } else Spacer(Modifier.width(tagWidth))
         Box(Modifier.width(ColMore), contentAlignment = Alignment.CenterEnd) {
             if (onLongPress != null && selected == null && (touchFirst || rowHovered)) {
                 val currentLongPress by rememberUpdatedState(onLongPress)

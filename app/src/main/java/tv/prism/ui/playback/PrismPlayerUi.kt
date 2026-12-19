@@ -287,7 +287,7 @@ private fun AuraAmbience(song: Song?, centerX: Float, centerY: Float, modifier: 
         else previous.second.takeIf { previous.first == artwork }.orEmpty()
     /* No artwork, no palette: light the room with the app's own lamp instead of a per-song
        random hue, so an artwork-less track still belongs to this player. */
-    val isLight = c.background.luminance() > .5f
+    val isLight = c.isLight
     val lamp = listOf(
         lerp(c.accent, Color.White, .22f),
         lerp(c.accent, Color.Black, .12f),
@@ -349,8 +349,10 @@ private fun lyricSizes(level: String, immersion: Boolean): LyricSizes = when (le
 
 /* 模糊封面只当氛围，不当画面。遮罩左轻右重：封面那一侧留得下图，歌词那一侧压到能读字。
    注意 Android 12 以下 Modifier.blur 是空操作，真正让它糊的是 128px 的解码尺寸。 */
-private fun coverScrim(colors: PrismColors): Brush =
-    Brush.horizontalGradient(listOf(.56f, .76f, .93f).map { colors.background.copy(alpha = it) })
+private fun coverScrim(colors: PrismColors): Brush {
+    val stops = if (colors.isLight) listOf(.78f, .90f, .97f) else listOf(.56f, .76f, .93f)
+    return Brush.horizontalGradient(stops.map { colors.background.copy(alpha = it) })
+}
 
 /* Ceiling on sampled colours before they become light: 0.16 keeps lyrics above 5.9:1 on
    any cover, where the raw sample lands at 4.3:1. */
@@ -440,7 +442,7 @@ private fun DolbyCoverBadge(label: String, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val emblemColor = c.accent
-        Canvas(Modifier.size(width = 16.dp, height = 10.dp)) {
+        Spacer(Modifier.size(width = 16.dp, height = 10.dp).drawWithCache {
             val w = size.width
             val h = size.height
             val r = h * 0.5f
@@ -459,9 +461,11 @@ private fun DolbyCoverBadge(label: String, modifier: Modifier = Modifier) {
                 lineTo(w, h)
                 close()
             }
-            drawPath(leftD, emblemColor)
-            drawPath(rightD, emblemColor)
-        }
+            onDrawBehind {
+                drawPath(leftD, emblemColor)
+                drawPath(rightD, emblemColor)
+            }
+        })
         Spacer(Modifier.width(5.dp))
         Text(
             label,
@@ -479,7 +483,7 @@ private fun CoverPlate(song: Song?, modifier: Modifier = Modifier, dolbyBadge: S
     val c = LocalPrismColors.current
     val tier = LocalAuraVisualTier.current
     val motion = LocalAuraMotion.current
-    val isLight = c.background.luminance() > .5f
+    val isLight = c.isLight
     val shape = RoundedCornerShape(14.dp)
     val ambience = rememberAmbience(song)
     val rawGlow = remember(ambience, c) {
@@ -711,10 +715,11 @@ internal fun PrismPlayer(
     // Use 60fps playhead only when word-by-word karaoke or lyric waiting dots are on screen;
     // throttle to 200ms in AmbientGallery or idle views to save TV CPU & Binder wakeups.
     val hasWordLyrics = remember(lyrics) { lyrics.any { !it.words.isNullOrEmpty() } }
+    val uhd = deviceProfile.uhdWindow
     val playheadIntervalMs = when {
         gallery -> if (l2Bar) 100L else 250L
-        hasWordLyrics -> 0L
-        lyrics.isNotEmpty() -> 32L
+        hasWordLyrics -> if (uhd) 33L else 0L
+        lyrics.isNotEmpty() -> if (uhd) 66L else 32L
         controlsVisible || l2Bar -> 100L
         else -> 250L
     }
@@ -1197,7 +1202,8 @@ internal fun PrismPlayer(
                 placeholder = wash,
                 onSuccess = { wash = it.painter },
             )
-            Box(Modifier.fillMaxSize().background(coverScrim(c)))
+            val scrim = remember(c) { coverScrim(c) }
+            Box(Modifier.fillMaxSize().background(scrim))
         }
         AuraAmbience(
             song,
@@ -1459,7 +1465,7 @@ internal fun PrismPlayer(
                             if (supportsSeek) "← → 调进度 · 确定$playAction" else "确定$playAction"
                         }
                     },
-                    color = if (transportMessage.isNotBlank()) c.foreground else c.accent.copy(alpha = .72f),
+                    color = if (transportMessage.isNotBlank()) c.foreground else if (c.isLight) c.accent else c.accent.copy(alpha = .72f),
                     fontSize = 11.sp, letterSpacing = 1.1.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
@@ -1563,7 +1569,9 @@ internal fun PrismPlayer(
             val target = if (fullVisual) .62f else 0f
             if (motion) roomDim.animateTo(target, tween(620, easing = FastOutSlowInEasing)) else roomDim.snapTo(target)
         }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = roomDim.value }.background(Color.Black))
+        if (roomDim.value > 0.001f) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = roomDim.value }.background(Color.Black))
+        }
 
         AnimatedVisibility(
             visible = immersive,
@@ -1725,7 +1733,7 @@ private fun MoreDots(
     val focusAmt by animateFloatAsState(targetFocus, tween(animMs, easing = FastOutSlowInEasing), label = "dots focus")
     val press = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
-    val idleAlpha = if (c.background.luminance() > .5f) .3f else .15f
+    val idleAlpha = if (c.isLight) .42f else .15f
     Box(
         modifier.size(size)
             .then(if (!enabled) Modifier.focusProperties { canFocus = false } else Modifier)
@@ -1835,7 +1843,7 @@ private fun PlayerIcon(
         }
     }
     /* The gold hairline has to sit a step darker on porcelain or it disappears into the paper. */
-    val idleAlpha = if (c.background.luminance() > .5f) .3f else .15f
+    val idleAlpha = if (c.isLight) .42f else .15f
     Box(
         modifier.size(size)
             .then(if (!enabled) Modifier.focusProperties { canFocus = false } else Modifier)
@@ -1954,7 +1962,7 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier
     } else null
     val ringWidth = (1.3f + .9f * focusAmt).dp
     val ringColor = lerp(c.accent.copy(alpha = .46f), lerp(c.accent, c.foreground, .28f), focusAmt)
-    val iconColor = lerp(c.foreground, c.accent, focusAmt)
+    val iconColor = if (c.isLight) c.onAccent else lerp(c.foreground, c.accent, focusAmt)
     val iconFadeMs = if (motion && tier != AuraVisualTier.Lite) 120 else 0
     Box(
         modifier.size(58.dp)
@@ -1965,7 +1973,11 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier
             .drawBehind {
                 // Read breathing animation inside draw phase so 60-120fps pulses never recompose.
                 val breathPhase = breathState?.value ?: 0f
-                val haloAlpha = if (breatheActive) .28f + .16f * breathPhase else .34f * focusAmt
+                val haloAlpha = when {
+                    c.isLight -> focusAmt * (.86f + .12f * breathPhase)
+                    breatheActive -> .28f + .16f * breathPhase
+                    else -> .34f * focusAmt
+                }
                 val haloScale = if (breatheActive) 1f + .045f * breathPhase else 1f
                 if (haloAlpha > .005f) {
                     drawCircle(
@@ -1995,6 +2007,10 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier
                 }
                 .clip(CircleShape)
                 .drawBehind {
+                    if (c.isLight) {
+                        drawCircle(c.accent)
+                        return@drawBehind
+                    }
                     drawCircle(c.accent.copy(alpha = .08f * (1f - focusAmt)))
                     if (focusAmt > .005f) {
                         drawCircle(
@@ -2139,7 +2155,7 @@ private fun Immersion(
     val bottomChromeInsets = if (safeInsets != null) {
         Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
     } else Modifier
-    val isLight = c.background.luminance() > .5f
+    val isLight = c.isLight
     val (shiftX, shiftY) = rememberOledPixelShift(oledPixelShift, motion)
     val showLyricNote = !showLyricPane && lyricStatus != LyricStatus.Loading
     // Gently spotlight the top-left track title for 3s when a new track starts in dimmed immersion.
@@ -2593,7 +2609,7 @@ private fun AmbientGallery(
     val horizontalChromeInsets = if (safeInsets != null) {
         Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal))
     } else Modifier
-    val isLight = c.background.luminance() > .5f
+    val isLight = c.isLight
     val (shiftX, shiftY) = rememberOledPixelShift(oledPixelShift, motion)
     val enter = remember { Animatable(if (motion) 0f else 1f) }
     LaunchedEffect(Unit) { if (motion) enter.animateTo(1f, tween(780, easing = FastOutSlowInEasing)) }
@@ -3718,6 +3734,7 @@ private fun RollingLyrics(
 ) {
     val c = LocalPrismColors.current
     val motion = LocalAuraMotion.current
+    val tier = LocalAuraVisualTier.current
     if (lyrics.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
             if (status == LyricStatus.Loading) PrismLoadingSkeleton("歌词加载中", motion && animateLoading)
@@ -3748,7 +3765,9 @@ private fun RollingLyrics(
     val state = remember(lyrics) { LazyListState(firstVisibleItemIndex = if (atOpening) 0 else targetIndex) }
     val cut = remember(lyrics) { Animatable(0f) }
     var previousTarget by remember(lyrics) { mutableStateOf(targetIndex) }
-    BoxWithConstraints(
+    val lyricsFadeModifier = if (tier == AuraVisualTier.Lite) {
+        modifier.clipToBounds().graphicsLayer { alpha = cut.value }
+    } else {
         modifier.clipToBounds()
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = cut.value }
             .drawWithCache {
@@ -3773,8 +3792,9 @@ private fun RollingLyrics(
                     }
                     drawRect(mask, blendMode = BlendMode.DstIn)
                 }
-            },
-    ) {
+            }
+    }
+    BoxWithConstraints(lyricsFadeModifier) {
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxSize(),
@@ -3964,9 +3984,10 @@ private fun RollingLyricRow(
         tween(settleMs, easing = FastOutSlowInEasing), label = "lyric scale")
     val opacity = animateFloatAsState(when {
         current -> 1f
+        c.isLight && index < stage -> if (distance == 1) .54f else .38f
         index < stage -> if (distance == 1) .28f else .16f
-        distance <= 1 -> if (c.background.luminance() > .5f) .56f else .36f
-        else -> if (c.background.luminance() > .5f) .38f else .22f
+        distance <= 1 -> if (c.isLight) .66f else .36f
+        else -> if (c.isLight) .46f else .22f
     }, tween(settleMs), label = "lyric opacity")
     val align = if (centered) TextAlign.Center else TextAlign.Start
     Column(Modifier.fillMaxWidth().graphicsLayer {
@@ -3980,7 +4001,7 @@ private fun RollingLyricRow(
             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             textAlign = align, modifier = Modifier.fillMaxWidth())
         if (subLyrics) line.supportingLines.takeIf { it.isNotEmpty() }?.let { supporting ->
-            Text(supporting.joinToString("\n"), color = c.foreground.copy(alpha = .66f),
+            Text(supporting.joinToString("\n"), color = c.foreground.copy(alpha = if (c.isLight) .82f else .66f),
                 fontSize = supportSp.sp, lineHeight = (supportSp + 5).sp, maxLines = 3,
                 overflow = TextOverflow.Ellipsis, textAlign = align,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -4035,9 +4056,9 @@ fun PrismMiniPlayer(
                 .drawWithContent {
                     drawContent()
                     if (light <= 0f) return@drawWithContent
-                    val stroke = 1.dp.toPx()
+                    val stroke = if (c.isLight) 2.dp.toPx() else 1.dp.toPx()
                     drawRoundRect(
-                        c.accent.copy(alpha = .5f * light),
+                        c.accent.copy(alpha = if (c.isLight) light else .5f * light),
                         topLeft = Offset(stroke / 2f, stroke / 2f),
                         size = Size(size.width - stroke, size.height - stroke),
                         cornerRadius = CornerRadius(size.height / 2f), style = Stroke(stroke),
@@ -4061,6 +4082,7 @@ fun PrismMiniPlayer(
                 .onPreviewKeyEvent { it.key == Key.Menu && it.type == KeyEventType.KeyDown }
                 .then(upMemoryRoute)
                 .clip(shape).background(c.panel.copy(alpha = .97f))
+                .then(if (c.isLight) Modifier.border(1.dp, c.line, shape) else Modifier)
                 .semantics { contentDescription = if (song == null) "搜索音乐" else "打开正在播放" }
                 .tvClickable(onOpen, if (song == null) null else onToggle),
         ) {
@@ -4109,12 +4131,27 @@ internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Bool
     val motion = LocalAuraMotion.current
     val thick by animateDpAsState(if (focused) 3.dp else 2.dp, tween(if (motion) 180 else 0), label = "rail thickness")
     val knob by animateDpAsState(if (focused) 13.dp else 7.dp, tween(if (motion) 180 else 0), label = "rail knob")
-    val cycle by if (motion && playing) rememberInfiniteTransition(label = "rail").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(5600, easing = LinearEasing)), label = "rail cycle",
-    ) else remember { mutableFloatStateOf(0f) }
+    val cycle = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(motion, playing) {
+        if (!motion || !playing) return@LaunchedEffect
+        val stepNanos = 1_000_000_000L / 20L
+        val periodNanos = 5_600_000_000f
+        var start = 0L
+        var last = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (start == 0L) start = now
+                if (last == 0L || now - last >= stepNanos) {
+                    last = now
+                    cycle.floatValue = ((now - start) / periodNanos) % 1f
+                }
+            }
+        }
+    }
     Spacer(modifier.fillMaxHeight().graphicsLayer().drawWithCache {
         val tickDash = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx()))
-        val playedColors = listOf(c.accent.copy(alpha = .85f), lerp(c.accent, Color.White, .32f))
+        val playedColors = if (c.isLight) listOf(c.accent, lerp(c.accent, c.glow, .22f))
+            else listOf(c.accent.copy(alpha = .85f), lerp(c.accent, Color.White, .32f))
         val tailColors = listOf(Color.Transparent, c.foreground.copy(alpha = .22f))
         val sweepColors = listOf(Color.Transparent, Color.White.copy(alpha = .12f), Color.Transparent)
         val glowColors = listOf(c.accent.copy(alpha = .34f), c.accent.copy(alpha = .10f), Color.Transparent)
@@ -4125,14 +4162,15 @@ internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Bool
             // without recomposing this component or repeatedly retargeting a lagging tween.
             val end = size.width * progress().coerceIn(0f, 1f)
             val w = thick.toPx()
+            val cVal = cycle.floatValue
             buffered?.let { read ->
                 val available = size.width * read().coerceIn(0f, 1f)
                 if (available > end) drawLine(c.foreground.copy(alpha = .25f), Offset(end, y), Offset(available, y), w, StrokeCap.Round)
             }
-            val breath = 1f + .16f * sin(cycle * 4f * PI.toFloat())
+            val breath = 1f + .16f * sin(cVal * 4f * PI.toFloat())
 
             drawLine(
-                c.foreground.copy(alpha = if (focused) .24f else .16f),
+                c.foreground.copy(alpha = if (c.isLight) .32f else if (focused) .24f else .16f),
                 Offset(end, y), Offset(size.width, y), w * .8f, StrokeCap.Round,
                 pathEffect = tickDash,
             )
@@ -4151,7 +4189,7 @@ internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Bool
                 // 扫光：只在播放时，且只在已经播过的那一段里走，不越过接缝
                 if (motion && playing && end > w * 8) {
                     val band = size.width * .07f
-                    val x = end * (cycle * 1.3f - .15f)
+                    val x = end * (cVal * 1.3f - .15f)
                     clipRect(0f, y - w * 2.2f, end, y + w * 2.2f) {
                         drawRect(
                             Brush.horizontalGradient(sweepColors, startX = x - band, endX = x + band),
@@ -4188,6 +4226,8 @@ internal fun LyricText(
     fontSize: TextUnit = 26.sp, lineHeight: TextUnit = 35.sp, textAlign: TextAlign = TextAlign.Start,
 ) {
     val colors = LocalPrismColors.current
+    val uhd = LocalDeviceProfile.current.uhdWindow
+    val tier = LocalAuraVisualTier.current
     val playback = rememberUpdatedState(position)
     val words = line.words.orEmpty()
     val text = remember(line) { if (words.isEmpty()) line.text else words.joinToString("") { it.text } }
@@ -4215,24 +4255,33 @@ internal fun LyricText(
             }
         }
     }
-    val paint = remember(regions, words, colors, fontPx) {
-        Modifier.drawWithCache {
-            val halo = Shadow(colors.foreground.copy(alpha = .14f), Offset.Zero, fontPx * .15f)
+    val paint = remember(regions, words, colors, fontPx, uhd, tier) {
+        if (words.isEmpty()) Modifier
+        else Modifier.drawWithCache {
+            val sung = if (colors.isLight) colors.accent else colors.foreground
+            val halo = if (colors.isLight || uhd || tier == AuraVisualTier.Lite) Shadow.None
+                else Shadow(sung.copy(alpha = .14f), Offset.Zero, minOf(fontPx * .12f, 8f))
             val completed = Path()
-            val fadeColors = listOf(colors.foreground, colors.foreground.copy(alpha = 0f))
+            val fadeColors = listOf(sung, sung.copy(alpha = 0f))
             val feather = fontPx * .24f
             onDrawWithContent {
                 drawContent()
                 val measured = layout ?: return@onDrawWithContent
                 val now = playback.value()
                 completed.rewind()
+                var hasCompleted = false
                 regions.forEach { region ->
                     val word = words[region.word]
                     val progress = lyricWordProgress(word, words.getOrNull(region.word + 1)?.startMs, now, words.getOrNull(region.word - 1)?.endMs)
                     val filled = (progress * region.width - region.before).coerceIn(0f, region.rect.width)
-                    if (filled >= region.rect.width) completed.addRect(region.rect)
+                    if (filled >= region.rect.width) {
+                        completed.addRect(region.rect)
+                        hasCompleted = true
+                    }
                 }
-                clipPath(completed) { drawText(measured, color = colors.foreground, shadow = halo) }
+                if (hasCompleted) {
+                    clipPath(completed) { drawText(measured, color = sung, shadow = halo) }
+                }
                 regions.forEach { region ->
                     val word = words[region.word]
                     val end = word.endMs ?: words.getOrNull(region.word + 1)?.startMs
@@ -4254,14 +4303,14 @@ internal fun LyricText(
         }
     }
     val resting = when {
-        colors.background.luminance() > .5f -> .70f
+        colors.isLight -> .76f
         colors.background == androidx.compose.ui.graphics.Color(0xFF0A0A0A) -> .34f
         else -> .48f
     }
     Text(text, color = colors.foreground.copy(alpha = if (words.isEmpty()) 1f else resting),
         fontSize = fontSize, lineHeight = lineHeight, fontWeight = FontWeight.SemiBold,
         textAlign = textAlign,
-        onTextLayout = { layout = it }, modifier = modifier.then(paint))
+        onTextLayout = { layout = it }, modifier = if (words.isEmpty()) modifier else modifier.then(paint))
 }
 
 /** Runs on Coil's transformation dispatcher and caches a small, software-rendered backdrop. */

@@ -89,7 +89,7 @@ internal fun PrismCapsule(checked: Boolean) {
     Box(Modifier.size(42.dp, 22.dp).clip(RoundedCornerShape(50))
         .background(Brush.verticalGradient(listOf(
             lerp(c.foreground.copy(alpha = .09f), lerp(c.accent, Color.White, .05f), t),
-            lerp(c.foreground.copy(alpha = .09f), lerp(c.accent, c.glow, .35f), t))))
+            lerp(c.foreground.copy(alpha = .09f), lerp(c.accent, c.glow, if (c.isLight) .14f else .35f), t))))
         .border(1.dp, lerp(c.foreground.copy(alpha = .09f), c.accent.copy(alpha = .75f), t), RoundedCornerShape(50)),
         contentAlignment = Alignment.CenterStart) {
         Box(Modifier.padding(start = 2.dp).offset(x = 20.dp * t).size(17.dp)
@@ -113,15 +113,18 @@ internal fun SettingsCard(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(c.foreground.copy(alpha = .04f)).padding(4.dp), content = content)
+        val shape = RoundedCornerShape(14.dp)
+        Column(Modifier.fillMaxWidth().clip(shape)
+            .background(if (c.isLight) c.panel else c.foreground.copy(alpha = .04f))
+            .then(if (c.isLight) Modifier.border(1.dp, c.line, shape) else Modifier)
+            .padding(4.dp), content = content)
     }
 }
 
 @Composable
 internal fun SettingsDivider() {
     val c = LocalPrismColors.current
-    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(c.foreground.copy(alpha = .06f)))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(if (c.isLight) c.line.copy(alpha = .6f) else c.foreground.copy(alpha = .06f)))
 }
 
 /* The whole row owns focus: left gold bar + row highlight. Read-only rows (device,
@@ -160,7 +163,7 @@ internal fun SettingsChip(label: String, checked: Boolean, onClick: () -> Unit, 
         .toggleable(value = checked, role = Role.Checkbox, onValueChange = { onClick() })
         .padding(4.dp).height(32.dp)
         .clip(shape)
-        .then(if (checked) Modifier.background(Brush.verticalGradient(listOf(c.accent, lerp(c.accent, c.glow, .35f))))
+        .then(if (checked) Modifier.background(Brush.verticalGradient(listOf(c.accent, lerp(c.accent, c.glow, if (c.isLight) .14f else .35f))))
             else Modifier.border(1.dp, c.foreground.copy(alpha = .10f), shape))
         .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.5.dp)) {
@@ -295,7 +298,8 @@ internal fun PrismConfigChoice(title: String, subtitle: String, icon: String, on
     val c = LocalPrismColors.current
     val shape = RoundedCornerShape(12.dp)
     Row(modifier.heightIn(min = 68.dp).keepFocusVisible().auraFocus(shape, scale = 1f).clip(shape)
-        .background(c.background.copy(alpha = .55f))
+        .background(if (c.isLight) c.panel else c.background.copy(alpha = .55f))
+        .then(if (c.isLight) Modifier.border(1.dp, c.line, shape) else Modifier)
         .tvClickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph(icon, Modifier.size(24.dp), c.accent)

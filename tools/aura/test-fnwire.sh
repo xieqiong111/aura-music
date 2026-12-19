@@ -20,5 +20,5 @@ OKIO_JAR=$(find "$M/com.squareup.okio/okio-jvm" -name 'okio-jvm-*.jar' ! -name '
 OKHTTP_JAR=$(find "$M/com.squareup.okhttp3/okhttp" -name 'okhttp-4.12.0.jar' | head -n 1)
 CP="$KOTLIN_STDLIB:$JSON_JAR:$OKIO_JAR:$OKHTTP_JAR"
 mkdir -p "$D/classes"
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$G/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 17 -cp "$CP" -d "$D/classes" "$ROOT"/app/src/main/java/tv/prism/fn/{FnWire,FnSign}.kt "$ROOT/tools/aura/FnWireVectors.kt"
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$G/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 17 -cp "$CP" -d "$D/classes" "$ROOT"/app/src/main/java/tv/prism/fn/{FnWire,FnSign,FnAddress}.kt "$ROOT/tools/aura/FnWireVectors.kt"
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$D/classes:$CP" tv.prism.fn.FnWireVectorsKt

@@ -80,6 +80,7 @@ public final class AuraAudioProcessor extends BaseAudioProcessor {
     private long measuredFrames=0,measuredNanos=0;private int slowWindows=0;
     private int ramp,progress;private double[] in=new double[0],cur=new double[0],prev=new double[0];
     private final SpectrumTap spectrum=new SpectrumTap();
+    private volatile long spectrumActiveUntilMs=0L;
     private volatile double peak,rms;private volatile long clips;private volatile boolean fir;private volatile String firReason="";
     private PcmChain chain(DspPreset p,DspEffects e,double db,WavImpulse h,double g,int t,boolean strict){return fs<=0?null:new PcmChain(fs,ch,p,e,db,h,g,t,strict);}
     private void publish(PcmChain c){if(c!=null)pending.set(new Job(c));}
@@ -103,7 +104,7 @@ public final class AuraAudioProcessor extends BaseAudioProcessor {
         PcmChain c=chain(preset,effects,replayDb,h,gainDb,trimSourceFrames,true);impulse=h;irGain=gainDb;trim=trimSourceFrames;publish(c);
     }
     /** First-channel Hann spectrum in dBFS; empty until a stable window is ready. Call only off the playback thread. */
-    public double[] spectrumDb(int bins){return spectrum.analyze(fs,bins);}
+    public double[] spectrumDb(int bins){spectrumActiveUntilMs=System.currentTimeMillis()+5000L;return spectrum.analyze(fs,bins);}
     public DspMeters meters(){return new DspMeters(peak,rms,clips,fs,ch,pcm,outPcm,fir,firReason);}
     @Override protected AudioProcessor.AudioFormat onConfigure(AudioProcessor.AudioFormat fmt)throws AudioProcessor.UnhandledAudioFormatException{
         if(!isSupportedInputEncoding(fmt.encoding)||fmt.sampleRate<4000||fmt.sampleRate>768000||fmt.channelCount<1||fmt.channelCount>32)throw new AudioProcessor.UnhandledAudioFormatException(fmt);
@@ -134,17 +135,48 @@ public final class AuraAudioProcessor extends BaseAudioProcessor {
         // Nonblocking transfer: a control-thread FFT build never stalls the audio callback.
         if(old==null){Job p=pending.getAndSet(null);
             if(p!=null){slowWindows=0;measuredFrames=measuredNanos=0;old=active;active=p.chain;progress=0;fir=active.firActive;firReason=active.firReason;}}
-        long startNanos=active.firRunning()&&fir?System.nanoTime():0;double max=0,power=0;long clipped=0;spectrum.begin();
-        while(input.hasRemaining()){
-            for(int c=0;c<ch;c++){double x=readNormalizedSample(input,pcm);in[c]=Double.isNaN(x)||Double.isInfinite(x)?0:x;}
-            active.frame(in,cur);if(old!=null){old.frame(in,prev);double w=(++progress)/(double)ramp;
-                if(w>=1)old=null;else for(int c=0;c<ch;c++)cur[c]=prev[c]+(cur[c]-prev[c])*w;}
-            for(int c=0;c<ch;c++){double x=cur[c];max=Math.max(max,Math.abs(x));power+=x*x;
-                if(x>1||x< -1)clipped++;x=Math.min(1,Math.max(-1,x));
-                if(c==0)spectrum.append(x);if(outWidth==4)out.putFloat((float)x);else out.putShort((short)Math.max(-32768,Math.min(32767,Math.round(x*32768.0))));
+        long startNanos=active.firRunning()&&fir?System.nanoTime():0;double max=0,power=0;long clipped=0;
+        final boolean tapSpectrum=System.currentTimeMillis()<=spectrumActiveUntilMs;
+        final int encoding=pcm;
+        final boolean floatOut=outWidth==4;
+        if(tapSpectrum)spectrum.begin();
+        if(old==null&&active.identity){
+            for(int f=0;f<frames;f++){
+                for(int c=0;c<ch;c++){
+                    double x;
+                    if(encoding==C.ENCODING_PCM_16BIT)x=input.getShort()/32768.0;
+                    else if(encoding==C.ENCODING_PCM_24BIT){int b0=input.get()&0xFF;int b1=input.get()&0xFF;int b2=input.get();x=((b2<<16)|(b1<<8)|b0)/8388608.0;}
+                    else if(encoding==C.ENCODING_PCM_FLOAT)x=input.getFloat();
+                    else x=readNormalizedSample(input,encoding);
+                    if(Double.isNaN(x)||Double.isInfinite(x))x=0;
+                    double absX=Math.abs(x);
+                    if(absX>max)max=absX;
+                    power+=x*x;
+                    if(x>1||x< -1)clipped++;
+                    if(x>1)x=1;else if(x< -1)x=-1;
+                    if(tapSpectrum&&c==0)spectrum.append(x);
+                    if(floatOut)out.putFloat((float)x);else out.putShort((short)Math.max(-32768,Math.min(32767,Math.round(x*32768.0))));
+                }
+            }
+        }else{
+            while(input.hasRemaining()){
+                for(int c=0;c<ch;c++){
+                    double x;
+                    if(encoding==C.ENCODING_PCM_16BIT)x=input.getShort()/32768.0;
+                    else if(encoding==C.ENCODING_PCM_24BIT){int b0=input.get()&0xFF;int b1=input.get()&0xFF;int b2=input.get();x=((b2<<16)|(b1<<8)|b0)/8388608.0;}
+                    else if(encoding==C.ENCODING_PCM_FLOAT)x=input.getFloat();
+                    else x=readNormalizedSample(input,encoding);
+                    in[c]=Double.isNaN(x)||Double.isInfinite(x)?0:x;
+                }
+                active.frame(in,cur);if(old!=null){old.frame(in,prev);double w=(++progress)/(double)ramp;
+                    if(w>=1)old=null;else for(int c=0;c<ch;c++)cur[c]=prev[c]+(cur[c]-prev[c])*w;}
+                for(int c=0;c<ch;c++){double x=cur[c];double absX=Math.abs(x);if(absX>max)max=absX;power+=x*x;
+                    if(x>1||x< -1)clipped++;if(x>1)x=1;else if(x< -1)x=-1;
+                    if(tapSpectrum&&c==0)spectrum.append(x);if(floatOut)out.putFloat((float)x);else out.putShort((short)Math.max(-32768,Math.min(32767,Math.round(x*32768.0))));
+                }
             }
         }
-        spectrum.end();peak=max;rms=Math.sqrt(power/((double)frames*ch));clips+=clipped;out.flip();
+        if(tapSpectrum)spectrum.end();peak=max;rms=Math.sqrt(power/((double)frames*ch));clips+=clipped;out.flip();
         // Observe this device, not just a tap-count estimate. Three consecutive 250-ms windows
         // using >70% of real-time budget request a smooth FIR-only bypass; never silently truncate the IR.
         if(startNanos!=0){

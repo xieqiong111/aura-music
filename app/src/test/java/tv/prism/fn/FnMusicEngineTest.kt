@@ -58,6 +58,50 @@ class FnMusicEngineTest {
             .put("artists", JSONArray().put(JSONObject().put("guid", "a1").put("name", "Artist")))
             .put("album", JSONObject().put("guid", "alb1").put("name", "Album"))
 
+    @Test fun anonymousDiscoveryAndVerifiedLogin() = runBlocking {
+        MockWebServer().use { nas ->
+            nas.start(InetAddress.getByName("127.0.0.1"), 0)
+            val repo = FnMusic(InMemoryProfileStore(), FnWire(testClient()))
+            nas.enqueue(MockResponse().setBody("<title> 飞牛音乐 </title>"))
+            val route = repo.discover("127.0.0.1:${nas.port}/proxy", true)
+            val probe = nas.takeRequest()
+            assertEquals("GET", probe.method)
+            assertEquals("/proxy/music/", probe.path)
+            assertEquals(null, probe.getHeader("Cookie"))
+            assertEquals(0L, probe.bodySize)
+            assertTrue(repo.servers().isEmpty())
+            nas.enqueue(MockResponse().setBody("""{"code":0,"data":{"userToken":"fixture"}}"""))
+            nas.enqueue(MockResponse().setResponseCode(401))
+            assertTrue(runCatching { repo.saveConnection(route, null, "", "actor", "test") }.isFailure)
+            assertTrue(repo.servers().isEmpty())
+            nas.enqueue(MockResponse().setBody("""{"code":0,"data":{"userToken":"fixture"}}"""))
+            nas.enqueue(MockResponse().setBody("""{"code":0,"data":{"username":"actor"}}"""))
+            val server = repo.saveConnection(route, null, "", "actor", "test")
+            assertEquals(server.id, repo.activeId)
+            val before = nas.requestCount
+            assertTrue(runCatching {
+                repo.updateServer(server.id, "", "127.0.0.1:${nas.port}/other", "actor", null, true)
+            }.isFailure)
+            assertEquals(before, nas.requestCount)
+            assertEquals(server, repo.servers().single())
+        }
+    }
+
+    @Test fun rejectOtherWebsitesAndAcceptApiOnlyProxy() = runBlocking {
+        MockWebServer().use { nas ->
+            nas.start(InetAddress.getByName("127.0.0.1"), 0)
+            val repo = FnMusic(InMemoryProfileStore(), FnWire(testClient()))
+            val input = nas.v4Url("/").toString()
+            nas.enqueue(MockResponse().setBody("<title>Not music</title>"))
+            nas.enqueue(MockResponse().setBody("<html>Login</html>"))
+            assertTrue(runCatching { repo.discover(input, true) }.isFailure)
+            nas.enqueue(MockResponse().setResponseCode(404))
+            nas.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":401,"msg":"login"}"""))
+            assertEquals(nas.v4Url("/music/"), repo.discover(input, true).base)
+            assertTrue(repo.servers().isEmpty())
+        }
+    }
+
     @Test
     fun `fn connect relay failover selects healthy allowed relay and skips failing ones`() = runBlocking {
         val connectServer = MockWebServer()
@@ -121,9 +165,14 @@ class FnMusicEngineTest {
             )
             val store = InMemoryProfileStore()
             val repo = FnMusic(store = store, wire = wire)
-            val server = repo.connect("My NAS", "https://fnos.net/myfn123/music/", "alice", "secret123")
+            val route = repo.discover("myfn123", false)
+            assertEquals(null, repo.activeId)
+            assertEquals("myfn123", JSONObject(connectServer.takeRequest().body.readUtf8()).getString("fnId"))
+            val server = repo.saveConnection(route, null, "", "alice", "secret123")
+            assertEquals(1, connectServer.requestCount)
+            assertEquals("https://fnos.net/myfn123/music/", server.address)
 
-            assertEquals("My NAS", server.label)
+            assertEquals("myfn123", server.label)
             assertEquals("alice", server.username)
             assertEquals(1, deadRelay.requestCount)
             assertTrue(goodRelay.requestCount >= 3)

@@ -13,7 +13,6 @@ import androidx.media3.exoplayer.audio.TrimmingAudioProcessor
 import com.google.common.collect.ImmutableList
 import tv.prism.audio.dsp.AuraAudioProcessor
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /**
  * Wraps [AudioSink] (configured with `enableFloatOutput = true` and no inner DSP processors) so high-res
@@ -208,10 +207,9 @@ internal class Float32DspAudioSink(
     }
 
     private fun stashPending(processed: ByteBuffer, ptsUs: Long, unitCount: Int) {
-        val copy = ByteBuffer.allocateDirect(processed.remaining()).order(ByteOrder.nativeOrder())
-        copy.put(processed)
-        copy.flip()
-        pendingOutput = copy
+        // Retain the exact ByteBuffer instance required by DefaultAudioSink.handleBuffer identity check
+        // on backpressure retries without allocating on the audio thread.
+        pendingOutput = processed
         pendingPtsUs = ptsUs
         pendingUnitCount = unitCount
     }

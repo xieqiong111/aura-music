@@ -1,5 +1,6 @@
 package tv.prism.playback
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,7 @@ import tv.prism.audio.signal.RouteSwitchCoordinator
 import tv.prism.audio.dsp.WavImpulse
 import java.util.concurrent.Executors
 import tv.prism.MainActivity
+import tv.prism.ui.isConstrainedRam
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
@@ -43,6 +45,7 @@ import androidx.media3.session.SessionResult
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -309,6 +312,39 @@ private class PrismSessionPlayer(
     }
 }
 
+internal data class LoadControlProfile(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val targetBufferBytes: Int,
+    val backBufferMs: Int,
+)
+
+internal fun resolveLoadControlProfile(
+    totalRamBytes: Long,
+    memoryClassMb: Int,
+    isLowRamDevice: Boolean,
+): LoadControlProfile = if (isConstrainedRam(totalRamBytes, memoryClassMb, isLowRamDevice)) {
+    LoadControlProfile(
+        minBufferMs = 6_000,
+        maxBufferMs = 15_000,
+        bufferForPlaybackMs = 1_500,
+        bufferForPlaybackAfterRebufferMs = 2_500,
+        targetBufferBytes = 6 * 1024 * 1024,
+        backBufferMs = 0,
+    )
+} else {
+    LoadControlProfile(
+        minBufferMs = 12_000,
+        maxBufferMs = 30_000,
+        bufferForPlaybackMs = 1_500,
+        bufferForPlaybackAfterRebufferMs = 3_000,
+        targetBufferBytes = 12 * 1024 * 1024,
+        backBufferMs = 3_000,
+    )
+}
+
 /** Playback is separate from the UI so a native decoder crash does not also kill the UI. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -331,11 +367,34 @@ class PlaybackService : MediaSessionService() {
         val boot = AuraSettings()
         var engine = AuraSignalEngine(this, boot, null)
         activeEngineRef = engine
-        fun makeEnginePlayer(e: AuraSignalEngine) = ExoPlayer.Builder(this, e.rendererFactory())
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-            .setHandleAudioBecomingNoisy(true).build().also(e::attach)
+        fun makeEnginePlayer(e: AuraSignalEngine): ExoPlayer {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            if (am != null) runCatching { am.getMemoryInfo(memInfo) }
+            val profile = resolveLoadControlProfile(
+                totalRamBytes = memInfo.totalMem,
+                memoryClassMb = am?.memoryClass ?: 192,
+                isLowRamDevice = am?.isLowRamDevice == true,
+            )
+            return ExoPlayer.Builder(this, e.rendererFactory())
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(
+                    DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(
+                            profile.minBufferMs,
+                            profile.maxBufferMs,
+                            profile.bufferForPlaybackMs,
+                            profile.bufferForPlaybackAfterRebufferMs,
+                        )
+                        .setTargetBufferBytes(profile.targetBufferBytes)
+                        .setPrioritizeTimeOverSizeThresholds(false)
+                        .setBackBuffer(profile.backBufferMs, false)
+                        .build()
+                )
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+                .setHandleAudioBecomingNoisy(true).build().also(e::attach)
+        }
         var player = makeEnginePlayer(engine)
         lateinit var sessionPlayer: PrismSessionPlayer
         fun syncQueueCapabilities() {
@@ -514,14 +573,19 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
-        engine.onRoutingEvent = { auraHandler.post(inspectRoute) }
+        engine.onRoutingEvent = {
+            activeEngineRef?.invalidateRouteCapabilityCache()
+            auraHandler.post(inspectRoute)
+        }
         val am = getSystemService(AudioManager::class.java)
         if (am != null) {
             val cb = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                    activeEngineRef?.invalidateRouteCapabilityCache()
                     inspectRoute()
                 }
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                    activeEngineRef?.invalidateRouteCapabilityCache()
                     inspectRoute()
                 }
             }

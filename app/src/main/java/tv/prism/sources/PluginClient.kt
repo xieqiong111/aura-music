@@ -1,6 +1,7 @@
 package tv.prism.sources
 
 import tv.prism.fn.prismCall
+import tv.prism.ui.isConstrainedRamDevice
 
 import android.app.ActivityManager
 import android.content.ComponentName
@@ -34,6 +35,7 @@ object PluginWorkers {
        still loses one to the low-memory killer — and a killed renderer is far more expensive
        than waiting a little longer for the second source. */
     fun automatic(context: Context): Int {
+        if (isConstrainedRamDevice(context)) return 1
         val memoryClass = (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).memoryClass
         val cores = Runtime.getRuntime().availableProcessors()
         return when {

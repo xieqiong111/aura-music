@@ -108,8 +108,12 @@ internal fun TopNavigation(
     val tabScrollState = rememberScrollState()
     val tabLabels = remember {
         mapOf(
-            "fnmusic" to "飞牛",
-            "home" to "首页",
+            "fnmusic" to "首页",
+            "fncatalog" to "曲库",
+            "fnsearch" to "搜索",
+            "fnmine" to "我的",
+            "fnsettings" to "设置",
+            "home" to "扩展",
             "search" to "搜索",
             "library" to "我的",
             "discover" to "发现",

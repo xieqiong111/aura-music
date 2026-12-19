@@ -8,6 +8,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -50,7 +51,7 @@ internal class FnStreamReader(
             }
             pinnedEntityTag = extractEntityTag(response)
             pinnedTotalSize = extractTotalSize(response, contentRange, start)
-            stream = body.byteStream()
+            stream = BufferedInputStream(body.byteStream(), 32 * 1024)
             reply = response
             opened = true
             return remaining
@@ -117,7 +118,7 @@ internal class FnStreamReader(
                     remaining = body.contentLength()
                 }
             }
-            stream = body.byteStream()
+            stream = BufferedInputStream(body.byteStream(), 32 * 1024)
             reply = response
         } catch (t: Throwable) {
             response.close()
@@ -222,7 +223,8 @@ class FnCoverInterceptor(private val context:Context):Interceptor {
         if(url.host!=FnMusic.HOST) return chain.proceed(req)
         val path=url.pathSegments
         if(req.method!="GET" || !url.isHttps || path.size!=3 || path[0]!="cover") throw IOException("无效的飞牛封面请求")
-        val r=FnMusic.get(context).openResource(path[1],path[2],cover=true)
+        val r=FnMusic.get(context).openResource(path[1], path[2], cover = true,
+            largeCover = url.queryParameter("size") == "1024")
         // Only return an image; not an authentication HTML, error JSON, redirect, or cookie.
         if(!r.isSuccessful || r.body?.contentType()?.type!="image" || (r.body?.contentLength() ?: -1)>16*1024*1024) { val code=r.code;r.close();throw IOException("飞牛未返回可用封面 ($code)") }
         return r.newBuilder().request(req).networkResponse(null).priorResponse(null).cacheResponse(null).removeHeader("Set-Cookie").removeHeader("Location").build()

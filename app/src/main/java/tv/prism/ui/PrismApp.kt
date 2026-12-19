@@ -124,6 +124,8 @@ import tv.prism.ui.widgets.PrismBackground
 import tv.prism.ui.widgets.prismSafeDrawingPadding
 import tv.prism.ui.home.HomePage
 import tv.prism.ui.aura.AuraLibraryPage
+import tv.prism.ui.aura.FnDestination
+import tv.prism.fn.FnMusic
 import tv.prism.ui.widgets.FocusRowRevealSpec
 import tv.prism.ui.widgets.rememberEdgeBringIntoViewSpec
 import tv.prism.ui.discovery.RecommendationShelf
@@ -521,6 +523,10 @@ internal fun MainActivity.PrismApp() {
 
         val fnNav = remember { FocusRequester() }
         val fnEntry = remember { FocusAnchor() }
+        val fnTabs = remember { listOf("fnmusic" to fnNav, "fncatalog" to FocusRequester(),
+            "fnsearch" to FocusRequester(), "fnmine" to FocusRequester()) }
+        var fnDestination by remember { mutableStateOf<FnDestination?>(null) }
+        val fnRepo = remember { FnMusic.get(applicationContext) }
         val homeFocus = remember { FocusRequester() }
         val updatePromptFocus = remember { FocusAnchor() }
         val showUpdatePrompt = updateState.release != null && !updateState.skipped && updateState.remind
@@ -649,10 +655,10 @@ internal fun MainActivity.PrismApp() {
            search from the rail never reaches it, so the rail<->content edges are declared. */
         /* Rail order in one place: Down from 设置 enters the rail at its top, so the list
            the remote walks and the map of anchors cannot drift apart. */
-        val settingsSections = remember { listOf("外观", "推荐", "音源", "播放", "关于") }
-        val sectionFocus = remember { mapOf("外观" to FocusAnchor(), "推荐" to FocusAnchor(), "音源" to FocusAnchor(), "播放" to FocusAnchor(), "关于" to FocusAnchor()) }
+        val settingsSections = remember { listOf("外观", "推荐", "音源", "播放", "关于", "服务器") }
+        val sectionFocus = remember { mapOf("外观" to FocusAnchor(), "推荐" to FocusAnchor(), "音源" to FocusAnchor(), "播放" to FocusAnchor(), "关于" to FocusAnchor(), "服务器" to FocusAnchor()) }
         val sourceActionFocus = remember { FocusAnchor() }
-        val sectionEntryFocus = remember { mapOf("外观" to FocusAnchor(), "推荐" to FocusAnchor(), "音源" to sourceActionFocus, "播放" to FocusAnchor(), "关于" to FocusAnchor()) }
+        val sectionEntryFocus = remember { mapOf("外观" to FocusAnchor(), "推荐" to FocusAnchor(), "音源" to sourceActionFocus, "播放" to FocusAnchor(), "关于" to FocusAnchor(), "服务器" to FocusAnchor()) }
         val configEntryFocus = remember { FocusAnchor() }
         val accountFeedEntryFocus = remember { FocusAnchor() }
         val accountFeedListState = remember(activeFeed?.pluginId, activeFeed?.type) { LazyListState() }
@@ -669,7 +675,7 @@ internal fun MainActivity.PrismApp() {
         /* The bar and the page bodies live in different scroll/focus spaces, so a directional
            search from the bar sometimes finds nothing. Name the landing spot per page instead. */
         fun entryFocus(target: String): FocusAnchor? = when (target) {
-            "fnmusic" -> fnEntry
+            "fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings" -> fnEntry
             "home" -> when {
                 showUpdatePrompt && updatePromptFocus.attached -> updatePromptFocus
                 heroFocus.attached -> heroFocus
@@ -694,7 +700,9 @@ internal fun MainActivity.PrismApp() {
             else -> null
         }
         val pageEntryFocus = entryFocus(page)
-        val navTabs = listOf("fnmusic" to fnNav, "home" to homeFocus, "search" to searchFocus, "library" to libraryFocus, "discover" to discoverFocus, "plugins" to pluginsFocus)
+        val navTabs = if (page in setOf("home", "search", "library", "discover"))
+            listOf("fnmusic" to fnNav, "home" to homeFocus, "search" to searchFocus, "library" to libraryFocus, "discover" to discoverFocus, "plugins" to pluginsFocus)
+        else fnTabs + ((if (page == "fnsettings") "fnsettings" else "plugins") to pluginsFocus)
         var navFocused by remember { mutableStateOf(false) }
         var navPreviewPage by remember { mutableStateOf<String?>(null) }
         fun isTopNavPreview(): Boolean = navFocused && navPreviewPage == page
@@ -1073,6 +1081,11 @@ internal fun MainActivity.PrismApp() {
                 }
             }
             playerOpen = false
+            if (song.pluginId == FnMusic.ID) {
+                fnDestination = FnDestination(name, kind, song.data.optString(kind + "Id"), song.data.optString("fnServer"))
+                page = "fnsearch"
+                return
+            }
             val albumCapable = plugins.state.value.plugins.any { it.enabled && supportsSubjectSearch(it, "album") }
             val query = if (kind == "album" && song.artist.isNotBlank() && song.artist != "未知歌手") "${song.artist} $name" else name
             searchViewModel.editDraft(query)
@@ -1383,7 +1396,7 @@ internal fun MainActivity.PrismApp() {
             withFrameNanos { }
             if (!shouldAutoFocus()) return@LaunchedEffect
             when (page) {
-                "fnmusic" -> fnEntry.requestIfAttached()
+                "fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings" -> fnEntry.requestIfAttached()
                 "search" -> if (!focusSearchResults) searchInputFocus.requestIfAttached()
                 /* A detail is opened from a card on another page: the effect below waits for its
                    songs and lands on the first one. Taking the bar's tab here would park the
@@ -1840,7 +1853,7 @@ internal fun MainActivity.PrismApp() {
                    table rather than leaving 我的 for 首页. */
                 page == "library" && libraryViewModel.state.value.list.startsWith("playlist:") -> closePlaylistTable()
                 page == "library" && homePlaylistOrigin != null -> homePlaylistOrigin?.let(::returnToHomePlaylist)
-                page == "search" && returnFromPlayerSearch != null -> {
+                (page == "search" || page == "fnsearch") && returnFromPlayerSearch != null -> {
                     val restore = returnFromPlayerSearch
                     returnFromPlayerSearch = null
                     restore?.invoke()
@@ -2075,7 +2088,9 @@ internal fun MainActivity.PrismApp() {
                         }
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageReveal.value }) {
                         when (page) {
-                            "fnmusic" -> AuraLibraryPage(Modifier.focusAnchor(fnEntry).focusProperties { up = fnNav })
+                            "fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings" -> AuraLibraryPage(
+                                Modifier.focusAnchor(fnEntry).focusProperties { up = navTabFocus }, page,
+                                fnDestination, { fnDestination = null }, { enterPage(it) })
                             "home" -> HomePage(
                                 state = HomePageState(
                                     library = libraryState,
@@ -3177,6 +3192,12 @@ internal fun MainActivity.PrismApp() {
                                     selectSection = { settingsViewModel.open(it) },
                                 ) { edgeToRail, entryUpScrollsBack, entryEdge ->
                                     when (settingsSection) {
+                                        "服务器" -> {
+                                            PrismAction("管理音乐服务器", { enterPage("fnsettings") },
+                                                entryEdge.focusAnchor(sectionEntryFocus.getValue("服务器")), icon = "link")
+                                            Spacer(Modifier.height(12.dp))
+                                            PrismAction("其他音源与本地音乐", { enterPage("home") }, edgeToRail, icon = "layers")
+                                        }
                                         "外观" -> AppearanceSettings(theme, reduceMotion, oledPixelShift,
                                             playerIdleEnabled, playerIdleMinutes, playerIdleAction,
                                             sectionEntryFocus.getValue("外观"), sectionFocus.getValue("外观").requester,
@@ -3234,7 +3255,7 @@ internal fun MainActivity.PrismApp() {
                         showLyric = showMiniLyrics,
                         visible = !playerOpen && activeMv == null,
                         onOpen = {
-                            if (queue.getOrNull(queueIndex) == null) page = "search"
+                            if (queue.getOrNull(queueIndex) == null) page = "fnsearch"
                             else {
                                 playerOrigin = page to miniFocus
                                 playerMenuRestoreRow = null
@@ -3396,7 +3417,7 @@ internal fun MainActivity.PrismApp() {
                     if (!playerScreenOff || !screenOffSettled) CompositionLocalProvider(
                         LocalAuraMotion provides (motionEnabled && playerVisible),
                     ) {
-                        PrismBackground {
+                        Box(Modifier.fillMaxSize()) {
                             val streamSong = playbackSong() ?: song
                             val otherSources = remember(streamSong, activePlugins) {
                                 streamSong?.let { alternateSongSources(it, activePlugins) }.orEmpty()
@@ -3407,11 +3428,18 @@ internal fun MainActivity.PrismApp() {
                                     refreshAuraBadgeSnapshot(retryUntilOutput = false)
                                 }
                             }
+                            val saved = if (song?.pluginId == FnMusic.ID) {
+                                val mutation by fnRepo.mutationVersion.collectAsState()
+                                remember(song, mutation) { fnRepo.isFavorite(song) }
+                            } else song != null && libraryState.favorites.any { it.key == song.key }
+                            val playerAudioBadges = remember(streamFacts, auraBadgeRuntime, streamSong?.key, playingQuality, quality, durationMs / 1000L) {
+                                currentAudioBadges(streamSong)
+                            }
                             PrismPlayer(song, visibleLyrics, lyricStatus, { positionMs }, durationMs, playing, playMode,
-                                song != null && libraryState.favorites.any { it.key == song.key }, tierFor(song), playingQuality,
+                                saved, tierFor(song), playingQuality,
                                 playbackIndices().indexOf(queueIndex).coerceAtLeast(0), queue.size, playbackPhase, playbackDetail,
                                 streamFormat,
-                                audioBadges = currentAudioBadges(streamSong),
+                                audioBadges = playerAudioBadges,
                                 streamSeekable = streamSeekable,
                                 playbackSource = streamSong,
                                 onOtherSources = if (streamSong != null && otherSources.isNotEmpty()) {

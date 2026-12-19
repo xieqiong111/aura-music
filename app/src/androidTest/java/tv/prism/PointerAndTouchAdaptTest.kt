@@ -516,6 +516,14 @@ class PointerAndTouchAdaptTest {
         assertEquals(2.0f, tvEffective.density, 0.001f)
         assertEquals(1.0f, tvEffective.fontScale, 0.001f)
 
+        val uhd = resolveEffectiveDensity(targetContext, tvProfile, Density(2f, 1.1f), IntSize(3840, 2160))
+        assertEquals(3.75f, uhd.density, 0.001f)
+        assertEquals(1.1f, uhd.fontScale, 0.001f)
+        val native = resolveEffectiveDensity(targetContext, tvProfile, Density(4f), IntSize(3840, 2160))
+        assertEquals(4f, native.density, 0.001f)
+        val smaller = resolveEffectiveDensity(targetContext, tvProfile, Density(2f), IntSize(2560, 1440))
+        assertEquals(2f, smaller.density, 0.001f)
+
         val hdmiBoxConfig = Configuration(targetContext.resources.configuration).apply {
             uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_NORMAL
             touchscreen = Configuration.TOUCHSCREEN_NOTOUCH

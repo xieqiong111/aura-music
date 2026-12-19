@@ -6,6 +6,7 @@ import java.util.List;
 /** Playback-thread-owned DSP state. No allocations in frame() and no file/network calls. */
 final class PcmChain {
     final int channels,sampleRate; final boolean firActive; final String firReason;
+    final boolean hasFilters, hasDynamics, hasStereoFx, identity;
     private final Biquad[] filters;
     private final double[][] z1,z2;
     private final Convolver[] conv;
@@ -34,21 +35,36 @@ final class PcmChain {
             for(int c=0;c<channels;c++)fir[c]=new Convolver(taps[impulse.channels==1?0:c]);
         }catch(IllegalArgumentException e){if(rejectInvalidFir)throw e;reason=e.getMessage();fir=null;}
         conv=fir;firActive=conv!=null;firReason=reason;
+        hasFilters=filters.length>0;
+        hasDynamics=effects.compressorRatio!=1||effects.limiter;
+        hasStereoFx=channels==2&&(effects.crossfeed!=0||effects.mono);
+        boolean identityMap=true;
+        boolean unitGain=Math.abs(gain-1.0)<=1e-12;
+        for(int c=0;c<channels;c++){
+            if(mapping[c]!=c)identityMap=false;
+            if(Math.abs(channelGain[c]-1.0)>1e-12)unitGain=false;
+        }
+        identity=!hasFilters&&!firActive&&!hasStereoFx&&!hasDynamics&&identityMap&&unitGain;
     }
     void frame(double[] input,double[] out){
         double peak=0;
+        final boolean runFir=conv!=null&&fadeFir!=0;
         for(int c=0;c<channels;c++){
-            double x=input[mapping[c]]*gain*channelGain[c];double[] a=z1[c],b=z2[c];
-            for(int k=0;k<filters.length;k++){Biquad h=filters[k];double y=h.b0*x+a[k];a[k]=h.b1*x-h.a1*y+b[k];b[k]=h.b2*x-h.a2*y;x=y;}
-            if(conv!=null&&fadeFir!=0){double wet=conv[c].sample(x);x=fadeFir<0?wet:x+(wet-x)*(fadeFir/(double)Math.max(1,sampleRate/100));}out[c]=x;
+            double x=input[mapping[c]]*gain*channelGain[c];
+            if(hasFilters){
+                double[] a=z1[c],b=z2[c];
+                for(int k=0;k<filters.length;k++){Biquad h=filters[k];double y=h.b0*x+a[k];a[k]=h.b1*x-h.a1*y+b[k];b[k]=h.b2*x-h.a2*y;x=y;}
+            }
+            if(runFir){double wet=conv[c].sample(x);x=fadeFir<0?wet:x+(wet-x)*(fadeFir/(double)Math.max(1,sampleRate/100));}
+            out[c]=x;
         }
         if(fadeFir>0)fadeFir--;
-        if(channels==2){
+        if(hasStereoFx){
             double l=out[0],r=out[1];
             if(effects.crossfeed!=0){lowL+=feedAlpha*(l-lowL);lowR+=feedAlpha*(r-lowR);double a=effects.crossfeed*.5;out[0]=(l+a*lowR)/(1+a);out[1]=(r+a*lowL)/(1+a);}
             if(effects.mono){double avg=.5*(out[0]+out[1]);out[0]=out[1]=avg;}
         }
-        if(effects.compressorRatio!=1||effects.limiter){
+        if(hasDynamics){
             for(int c=0;c<channels;c++)peak=Math.max(peak,Math.abs(out[c]));
             double g=1;
             if(effects.compressorRatio!=1){double t=peak>env?attack:release;env=t*env+(1-t)*peak;

@@ -131,7 +131,7 @@ internal fun SettingsPage(
                 horizontalArrangement = Arrangement.spacedBy(railGap),
             ) {
                 Column(Modifier.width(railWidth), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val railIcons = listOf("palette", "compass", "layers", "playOutline", "info")
+                    val railIcons = listOf("palette", "compass", "layers", "playOutline", "info", "link")
                     sections.forEachIndexed { index, section ->
                         SettingsRailItem(
                             section,
@@ -236,6 +236,7 @@ internal fun AboutSettings(
         (rawPx.height / effectiveDensity.density).roundToInt(),
     )
     val displayDiagnostics = formatDisplayDiagnostics(profile, baseDensity, effectiveDensity, windowDp)
+    val windowLabel = if (profile.isTv) "窗口 ${rawPx.width}×${rawPx.height} px · " else ""
     val versionName =
         remember(context) {
             runCatching {
@@ -288,11 +289,11 @@ internal fun AboutSettings(
         )
         SettingsDivider()
         Text(
-            "显示诊断：$displayDiagnostics",
+            "显示诊断：$windowLabel$displayDiagnostics",
             color = c.muted,
             fontSize = 12.sp,
             lineHeight = 17.sp,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
         )

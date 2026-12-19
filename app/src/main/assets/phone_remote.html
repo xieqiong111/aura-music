@@ -14,11 +14,11 @@
     color-scheme:dark;
   }
   body[data-theme="porcelain"]{
-    --bg:#F5F2EB; --surface:#EAE5DB; --raised:#DFD9CD; --backdrop:#CFC9BC;
-    --fg:#242019; --muted:#655E52; --accent:#8A6626; --accent-fg:#FFFFFF;
-    --accent-soft:rgba(138,102,38,.10); --accent-border:rgba(138,102,38,.42);
-    --accent-glow:rgba(138,102,38,.20); --accent-track:rgba(138,102,38,.26);
-    --line:#CFC6B5; --ok:#2E7D4F; --bad:#A6432F;
+    --bg:#F2F7F8; --surface:#FFFFFF; --raised:#E8F1F3; --backdrop:#E1ECEF;
+    --fg:#142C36; --muted:#4A626D; --accent:#00656B; --accent-fg:#FFFFFF;
+    --accent-soft:rgba(0,101,107,.09); --accent-border:rgba(0,101,107,.48);
+    --accent-glow:rgba(0,101,107,.14); --accent-track:rgba(0,101,107,.27);
+    --line:#C2D2D8; --ok:#136742; --bad:#A43335;
     color-scheme:light;
   }
   body[data-theme="mono"]{
@@ -32,7 +32,7 @@
   body[data-reduce-motion="true"] *,body[data-reduce-motion="true"] *::before,body[data-reduce-motion="true"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html{margin:0;height:100%;overflow:hidden;background:#050506}
-  html[data-theme="porcelain"]{background:#CFC9BC}
+  html[data-theme="porcelain"]{background:#E1ECEF}
   html[data-theme="mono"]{background:#000000}
   body{margin:0;height:100vh;height:100dvh;overflow:hidden;background:var(--backdrop);color:var(--fg);
     font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
@@ -712,9 +712,11 @@
           电视页面
         </p>
         <div class="nav">
-          <button data-page="home">首页</button>
-          <button data-page="library">我的</button>
-          <button data-page="discover">发现</button>
+          <button data-page="fnmusic">首页</button>
+          <button data-page="fncatalog">曲库</button>
+          <button data-page="fnsearch">搜索</button>
+          <button data-page="fnmine">我的</button>
+          <button data-page="home">扩展</button>
           <button data-page="plugins">设置</button>
         </div>
         <p class="meta">切页只换电视上显示的页面，正在播的歌不会中断</p>
@@ -878,7 +880,7 @@
       {id:"demo-secondary",name:"备用音频",enabled:false,version:"0.1.0",canUpdate:false,canRemove:false,
         accountFeedReady:false,accountFeedNeedsLogin:false,fields:[]}
     ]};
-  var pageLabels = {home:"首页", search:"搜索", library:"我的", discover:"发现", plugins:"设置"};
+  var pageLabels = {fnmusic:"首页", fncatalog:"曲库", fnsearch:"搜索", fnmine:"我的", fnsettings:"服务器", home:"扩展", search:"搜索", library:"我的", discover:"发现", plugins:"设置"};
   var modeShort = {sequential:"顺序", repeat_all:"列表", repeat_one:"单曲", shuffle:"随机"};
   var qualityLabels = {low:"流畅", standard:"标准", high:"高品质", super:"无损优先", flac:"无损 FLAC",
     flac24bit:"24-bit 无损", hires:"Hi-Res 高解析", dolby:"Dolby 杜比", atmos:"Atmos 全景声", atmos_plus:"Atmos+ 增强档", master:"母带（音源档位）",

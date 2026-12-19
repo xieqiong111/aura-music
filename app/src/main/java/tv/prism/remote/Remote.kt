@@ -1114,7 +1114,7 @@ internal class PhoneRemoteCommands(
         const val CACHE_EXPIRED_ERROR = "列表缓存已过期，请刷新"
         const val STALE_FEED_ERROR = "登录状态或音源配置已变更，请刷新"
         val defaultQualityTiers = listOf("low", "standard", "high", "super")
-        val pages = setOf("home", "search", "library", "discover", "plugins")
+        val pages = setOf("home", "search", "library", "discover", "plugins", "fnmusic", "fncatalog", "fnmine", "fnsearch")
         val partyAllowedCommands = setOf("search", "queueSearchResult", "searchMore", "searchSource", "queueRemove")
 
         private fun truncateCodePoints(text: String, maxCodePoints: Int): String {

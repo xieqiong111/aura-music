@@ -2,6 +2,8 @@
 package tv.prism.audio.signal
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRouting
@@ -27,6 +29,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioOffloadSupportProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -37,9 +40,47 @@ import tv.prism.audio.dsp.WavImpulse
 import java.lang.ref.WeakReference
 import java.util.Locale
 
+private val BLOCKED_OFFLOAD_MIMES = setOf(
+    MimeTypes.AUDIO_AC3,
+    MimeTypes.AUDIO_E_AC3,
+    MimeTypes.AUDIO_E_AC3_JOC,
+    MimeTypes.AUDIO_AC4,
+    MimeTypes.AUDIO_TRUEHD,
+    MimeTypes.AUDIO_DTS,
+    MimeTypes.AUDIO_DTS_HD,
+    MimeTypes.AUDIO_DTS_EXPRESS,
+    MimeTypes.AUDIO_DTS_X,
+    "audio/truehd",
+)
+private val BLOCKED_OFFLOAD_CODEC_TOKENS = listOf("ec+3", "ec-3", "ac-3", "ac-4", "mlpa", "dtsh", "dtsx")
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun shouldEnableSinkFloatOutput(hasDsp: Boolean, isTv: Boolean): Boolean = hasDsp || !isTv
+
+/**
+ * Blocks compressed audio offload on AC-powered TVs and for multi-channel / spatial bitstreams
+ * whose HAL offload path frequently stalls or jitters. HDMI/eARC passthrough uses OUTPUT_MODE_PASSTHROUGH
+ * and is unaffected.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun shouldBlockCompressedOffload(format: Format, isTv: Boolean): Boolean {
+    if (isTv) return true
+    if (format.channelCount > 2) return true
+    val mime = format.sampleMimeType?.lowercase(Locale.ROOT).orEmpty()
+    if (mime in BLOCKED_OFFLOAD_MIMES) return true
+    val codecs = format.codecs?.lowercase(Locale.ROOT).orEmpty()
+    return BLOCKED_OFFLOAD_CODEC_TOKENS.any { codecs.contains(it) }
+}
+
 /** One instance per ExoPlayer lifetime. Select the DSP policy before Media3 chooses a renderer. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class AuraSignalEngine(private val context: Context, initial: AuraSettings, impulse: WavImpulse?) {
+    private val isTvDevice: Boolean =
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    @Volatile private var routeCacheGen = 0
+    @Volatile private var cachedRouteCapKey: Triple<Int?, Int?, Int>? = null
+    @Volatile private var cachedRouteCapReport: RouteCapabilityReport? = null
     var config = initial
         private set
     private val dsp = if (initial.mode == AuraMode.DSP) AuraAudioProcessor(true) else null
@@ -73,9 +114,17 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     }
     fun rendererFactory(): DefaultRenderersFactory = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioOutputPlaybackParams:Boolean):AudioSink {
+            val defaultOffloadProvider = DefaultAudioOffloadSupportProvider(context)
             val builder = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(true)
+                .setEnableFloatOutput(shouldEnableSinkFloatOutput(dsp != null, isTvDevice))
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .setAudioOffloadSupportProvider { format, audioAttributes ->
+                    if (shouldBlockCompressedOffload(format, isTvDevice)) {
+                        AudioOffloadSupport.DEFAULT_UNSUPPORTED
+                    } else {
+                        defaultOffloadProvider.getAudioOffloadSupport(format, audioAttributes)
+                    }
+                }
                 .setAudioTrackProvider { cfg, a, id, ctx ->
                     // Media3 still creates/owns/releases the AudioTrack. We only retain a weak handle.
                     detachRoutingListener(track.get())
@@ -113,7 +162,7 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     fun attach(player:ExoPlayer) {
         player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
             .setAudioOffloadPreferences(AudioOffloadPreferences.Builder()
-                .setAudioOffloadMode(if(config.mode==AuraMode.PURE) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                .setAudioOffloadMode(if(config.mode==AuraMode.PURE && !isTvDevice) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
                 .setIsGaplessSupportRequired(true)
                 .build()).build()
         player.addAnalyticsListener(object:AnalyticsListener {
@@ -164,6 +213,9 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
     }
     private fun audioFormats(t:Tracks):List<Format> = t.groups.filter { it.type==C.TRACK_TYPE_AUDIO && it.isSelected }
         .flatMap { g -> (0 until g.length).filter { g.isTrackSelected(it) }.map { g.getTrackFormat(it) } }
+    fun invalidateRouteCapabilityCache() {
+        routeCacheGen++
+    }
     fun release() {
         detachRoutingListener(track.get())
         track.clear()
@@ -201,7 +253,12 @@ internal class AuraSignalEngine(private val context: Context, initial: AuraSetti
         val cfg=if(currentTrack!=null) output else null
         val routed=routed(); val input=sinkInput?.takeIf { source!=null && cfg!=null }
         val decl=if(source!=null && routed!=null) runCatching { AudioCapabilities.getCapabilities(context,attrs,routed).isPassthroughPlaybackSupported(source,attrs) }.getOrNull() else null
-        val capReport = AudioRouteCapabilities.inspect(context, attrs.audioAttributesV21.audioAttributes, routed)
+        val routeKey = Triple(routed?.id, routed?.type, routeCacheGen)
+        val capReport = cachedRouteCapReport?.takeIf { cachedRouteCapKey == routeKey }
+            ?: AudioRouteCapabilities.inspect(context, attrs.audioAttributesV21.audioAttributes, routed).also {
+                cachedRouteCapKey = routeKey
+                cachedRouteCapReport = it
+            }
         val name=decoder
         if (classifiedName!=name) {
             classifiedName=name

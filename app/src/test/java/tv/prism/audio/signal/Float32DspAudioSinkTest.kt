@@ -33,6 +33,7 @@ class Float32DspAudioSinkTest {
         var flushedCount: Int = 0
         var resetCount: Int = 0
         private var writeAttempts = 0
+        private var lastRejectedBuffer: ByteBuffer? = null
 
         override fun setListener(listener: AudioSink.Listener) {}
 
@@ -66,10 +67,16 @@ class Float32DspAudioSinkTest {
             presentationTimeUs: Long,
             encodedAccessUnitCount: Int
         ): Boolean {
+            assertTrue(
+                "DefaultAudioSink requires exact same ByteBuffer instance on retry",
+                lastRejectedBuffer == null || lastRejectedBuffer === buffer
+            )
             writeAttempts++
             if (writeAttempts <= rejectFirstHandleWrites) {
+                lastRejectedBuffer = buffer
                 return false
             }
+            lastRejectedBuffer = null
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
             capturedBytes.write(bytes)
@@ -111,10 +118,12 @@ class Float32DspAudioSinkTest {
         override fun pause() {}
 
         override fun flush() {
+            lastRejectedBuffer = null
             flushedCount++
         }
 
         override fun reset() {
+            lastRejectedBuffer = null
             resetCount++
         }
     }

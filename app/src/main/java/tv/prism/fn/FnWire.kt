@@ -1,5 +1,6 @@
 package tv.prism.fn
 
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,28 +21,37 @@ internal class FnApiException(message: String) : IOException(message)
 /** Only the public client protocol is signed. No interceptors, proxy tracing, body logs or alternative host fallback. */
 internal class FnWire(
     val client: OkHttpClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        })
         .retryOnConnectionFailure(false).connectTimeout(10, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build(),
     private val connectEndpointUrl: String = "https://fnos.net/api/v1/fn/con",
     private val relayUrlFactory: (String) -> HttpUrl = { host -> "https://$host/music/".toHttpUrl() },
     private val sleeper: (Long) -> Unit = { ms -> Thread.sleep(ms) }
 ) {
     private val signer=AuthxSigner()
-    fun input(value:String, allowHttp:Boolean):HttpUrl {
-        val url=value.trim().toHttpUrl()
-        require(url.username.isEmpty() && url.password.isEmpty() && url.query==null && url.fragment==null) { "请填写不含凭据的服务器地址" }
-        require(url.isHttps || allowHttp && privateLiteral(url.host)) { "请使用 HTTPS，或明确允许局域网 IP 的 HTTP 连接" }
-        require(!url.encodedPath.contains(Regex("(?i)%2[fF]|%5[cC]|%00"))) { "服务器路径无效" }
-        return url
+    fun input(value: String, allowHttp: Boolean) = FnAddress.parse(value, allowHttp)
+    fun base(url: HttpUrl) = FnAddress.base(url)
+
+    /** Anonymous discovery only. Proxies may expose just the music API without the web app. */
+    fun probe(base: HttpUrl) {
+        val page = Request.Builder().url(base).header("Accept", "text/html").build()
+        raw(page).use { r ->
+            if (r.isSuccessful && musicPage(r)) return
+            if (r.isRedirect) throw FnApiException("服务器要求跳转，请直接填写跳转后的地址")
+        }
+        raw(request(api(base, "user/me"))).use { r ->
+            val json = runCatching { JSONObject(r.peekBody(65536).string()) }.getOrNull()
+            if ((r.isSuccessful || r.code == 401 || r.code == 403) &&
+                json?.opt("code") is Number && (json.has("msg") || json.has("message") || json.has("data"))) return
+            throw FnApiException("没有找到飞牛音乐，请检查端口、音乐应用和反代路径")
+        }
     }
-    private fun privateLiteral(host:String):Boolean {
-        if(host.contains(':')) return host.matches(Regex("[a-fA-F0-9:]+")) && runCatching { val a=InetAddress.getByName(host); a.isLoopbackAddress || a.isLinkLocalAddress || ((a.address[0].toInt() and 254)==252) }.getOrDefault(false)
-        val o=host.split('.').map { it.toIntOrNull() ?: return false }
-        return o.size==4 && o.all { it in 0..255 } && (o[0] in listOf(10,127) || o[0]==172 && o[1] in 16..31 || o[0]==192 && o[1]==168 || o[0]==169 && o[1]==254)
-    }
-    fun base(url:HttpUrl):HttpUrl {
-        val path=url.encodedPath.trimEnd('/')
-        return url.newBuilder().encodedPath(if(path.endsWith("/music")) "$path/" else "$path/music/").build()
-    }
+
+    private fun musicPage(r: Response) =
+        MUSIC_TITLE.containsMatchIn(r.peekBody(512 * 1024).string())
+
     fun api(base:HttpUrl,path:String,params:Map<String,String> = emptyMap()):HttpUrl {
         require(path.matches(Regex("[a-z0-9/-]+")) && !path.startsWith("/"))
         return base.newBuilder().addPathSegments("api/v1/$path").apply { params.forEach { (k,v)->addQueryParameter(k,v) } }.build()
@@ -58,9 +68,20 @@ internal class FnWire(
         }.build()
     }
     fun raw(request:Request):Response = client.newCall(request).execute()
+    private val mediaClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 16
+                maxRequestsPerHost = 8
+            })
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
     /** Temporary media redirects only. No DNS-to-LAN bounce, inherited cookies, authx or Range leakage to an arbitrary port. */
     private val publicMedia by lazy {
-        client.newBuilder().proxy(java.net.Proxy.NO_PROXY).dns(object:okhttp3.Dns {
+        client.newBuilder()
+            .readTimeout(30, TimeUnit.SECONDS)
+            .proxy(java.net.Proxy.NO_PROXY).dns(object:okhttp3.Dns {
             override fun lookup(hostname:String):List<InetAddress> {
                 val records=okhttp3.Dns.SYSTEM.lookup(hostname)
                 if(records.isEmpty() || records.any { a->a.isAnyLocalAddress || a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress ||
@@ -72,7 +93,7 @@ internal class FnWire(
         }).build()
     }
     fun media(request:Request,base:HttpUrl,token:String,relay:Boolean,range:String?):Response {
-        var result=raw(request)
+        var result=mediaClient.newCall(request).execute()
         var external=false
         repeat(4) {
             if(!result.isRedirect) return result
@@ -80,7 +101,7 @@ internal class FnWire(
             if(to==null || to.username.isNotEmpty() || to.password.isNotEmpty() || to.fragment!=null)
                 throw IOException("媒体跳转地址无效")
             val same=to.scheme==base.scheme && to.host==base.host && to.port==base.port && to.encodedPath.startsWith(base.encodedPath)
-            if(same && !external) { result=raw(this.request(to,token=token,relay=relay,range=range)) }
+            if(same && !external) { result=mediaClient.newCall(this.request(to,token=token,relay=relay,range=range)).execute() }
             else {
                 if(!to.isHttps || to.port!=443) throw IOException("仅允许 HTTPS 公网临时音频地址")
                 external=true
@@ -135,7 +156,7 @@ internal class FnWire(
                     val next=r.header("Location")?.let(relay::resolve)
                     if(next!=relay) throw IOException("中继激活返回非预期地址")
                 } else {
-                    if(!r.isSuccessful || !r.peekBody(512*1024).string().contains("<title>飞牛音乐</title>")) throw IOException("中继未返回飞牛音乐")
+                    if(!r.isSuccessful || !musicPage(r)) throw IOException("中继未返回飞牛音乐")
                     return mode
                 }
             }
@@ -172,6 +193,7 @@ internal class FnWire(
         throw lastError ?: IOException("所有中继节点均不可用")
     }
     companion object {
+        private val MUSIC_TITLE = Regex("""<title[^>]*>\s*(飞牛音乐|FnMusic)\s*</title>""", RegexOption.IGNORE_CASE)
         private val RETRYABLE_HTTP_CODES = setOf(408, 429, 502, 503, 504)
     }
 }

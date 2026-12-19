@@ -1,5 +1,6 @@
 package tv.prism.ui
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -20,7 +21,31 @@ import kotlin.math.abs
 data class DeviceProfile(
     val isTv: Boolean = true,
     val touchFirst: Boolean = false,
+    val uhdWindow: Boolean = false,
 )
+
+internal const val LOW_RAM_THRESHOLD_BYTES = 2_500L * 1024L * 1024L
+
+internal fun isConstrainedRam(
+    totalRamBytes: Long,
+    memoryClassMb: Int,
+    isLowRamDevice: Boolean,
+): Boolean = when {
+    isLowRamDevice -> true
+    totalRamBytes > 0L -> totalRamBytes <= LOW_RAM_THRESHOLD_BYTES || memoryClassMb < 128
+    else -> memoryClassMb <= 192
+}
+
+internal fun isConstrainedRamDevice(context: Context): Boolean {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+    val memInfo = ActivityManager.MemoryInfo()
+    runCatching { am.getMemoryInfo(memInfo) }
+    return isConstrainedRam(
+        totalRamBytes = memInfo.totalMem,
+        memoryClassMb = am.memoryClass,
+        isLowRamDevice = am.isLowRamDevice,
+    )
+}
 
 val LocalDeviceProfile = compositionLocalOf { DeviceProfile() }
 val LocalPrismDensity = compositionLocalOf<Density?> { null }
@@ -86,8 +111,11 @@ fun physicalDisplayPixels(context: Context): IntSize {
     return IntSize(fallback.widthPixels, fallback.heightPixels)
 }
 
+internal fun IntSize.isUhdWindow(): Boolean =
+    maxOf(width, height) >= 3840 && minOf(width, height) >= 2160
+
 // 物理整屏只升不降下限补偿（目标最大逻辑画布 1024×576dp，扣车机约 36dp 系统栏后净高对齐 540dp）：
-// TV 直通 baseDensity；手机与 600×960dp 平板保持 baseDensity 不变；
+// 非 4K TV 直通 baseDensity，4K 电视按实际窗口补偿低密度；手机与 600×960dp 平板保持 baseDensity 不变；
 // 160/240dpi 车机以及 >1024×576dp 的大尺寸平板（如 1920×1200@240dpi、2560×1600@320dpi）会统一放大至 1024×576dp 画布基准。
 fun resolveEffectiveDensity(
     context: Context,
@@ -95,7 +123,7 @@ fun resolveEffectiveDensity(
     baseDensity: Density,
     displayPixels: IntSize = physicalDisplayPixels(context),
 ): Density {
-    if (profile.isTv) return baseDensity
+    if (profile.isTv && !displayPixels.isUhdWindow()) return baseDensity
     val longPx = maxOf(displayPixels.width, displayPixels.height).toFloat()
     val shortPx = minOf(displayPixels.width, displayPixels.height).toFloat()
     if (longPx <= 0f || shortPx <= 0f) return baseDensity

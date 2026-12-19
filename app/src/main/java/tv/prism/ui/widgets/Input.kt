@@ -321,7 +321,9 @@ private fun hardwareKeyboardSuppressesIme(context: Context): Boolean {
                 imeUnavailableHint = null
                 if (manualKeyboard) editing = false
             }
-        }.border(1.dp, c.line, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(c.panel, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(12.dp),
+        }.border(1.dp, if (c.isLight) c.muted.copy(alpha = .55f) else c.line, RoundedCornerShape(10.dp))
+            .background(if (c.isLight && !focused) c.background else c.panel, RoundedCornerShape(10.dp))
+            .padding(12.dp),
         decorationBox = { inner ->
             val longHint = hint.length > 22
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (longHint || imeUnavailableHint != null) 4.dp else 0.dp)) {

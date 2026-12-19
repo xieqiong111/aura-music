@@ -27,12 +27,19 @@ class FnSessionDeviceTest {
         mock.dispatcher=object:Dispatcher(){
             override fun dispatch(request:RecordedRequest):MockResponse {
                 val p=request.path.orEmpty().substringBefore('?')
+                if (p == "/music/") {
+                    if (request.getHeader("Cookie") != null || request.method != "GET") return MockResponse().setResponseCode(403)
+                    return MockResponse().setBody("<title>飞牛音乐</title>")
+                }
                 if(p.endsWith("password-login")) {
                     val json=JSONObject(request.body.readUtf8());if(json.optString("password")!="fixture".sha256()) return MockResponse().setResponseCode(403)
                     val i=logins.incrementAndGet();valid.set(i);return ok("""{"userToken":"fake$i"}""")
                 }
                 if(request.getHeader("Cookie")!="music-token=fake${valid.get()}")return MockResponse().setResponseCode(401)
                 return when {
+                    p.endsWith("static/cover") -> MockResponse()
+                        .setHeader("Content-Type", "image/webp")
+                        .setBody(request.requestUrl?.queryParameter("size").orEmpty())
                     p.endsWith("user/me")->ok("""{"name":"test"}""")
                     p.endsWith("track/list")->ok("""{"list":[{"guid":"g1","title":"夜曲","duration":120000,"artists":[{"name":"A"},{"name":"B"}],"discNo":2,"trackNo":3,"audioSpec":{"sampleRate":192000}}],"total":1}""")
                     p.endsWith("lyric/list")->ok("""{"preferred":"ly","list":[{"guid":"ly","isLRC":true,"content":"[00:01.20]夜"}]}""")
@@ -53,7 +60,10 @@ class FnSessionDeviceTest {
         try {
             mock.start()
             val host=mock.url("/").newBuilder().host("127.0.0.1").build()
-            val profile=repo.connect("fixture",host.toString(),"actor","fixture",true);id=profile.id
+            val route = repo.discover("127.0.0.1:${host.port}", true)
+            assertEquals(0, logins.get())
+            val profile = repo.saveConnection(route, null, "fixture", "actor", "fixture")
+            id = profile.id
             assertEquals(id,repo.activeId);assertEquals(0,repo.cacheLimitMiB(id))
             valid.set(-1)
             val song=repo.browse(FnKind.TRACKS).tracks.single()
@@ -61,6 +71,15 @@ class FnSessionDeviceTest {
             assertEquals("[00:01.20]夜",repo.lyrics(song));assertFalse(song.data.toString().contains("fake"))
             val uri=Uri.parse(FnMusic.mediaSource(song).getString("url"))
             assertEquals(FnMusic.HOST,uri.host);assertNull(uri.query)
+            val cover = FnMusic.link("cover", profile.id, "fixture")
+            val large = requireNotNull(FnMusic.largeCoverUrl(cover))
+            assertNull(FnMusic.largeCoverUrl("https://example.org/cover/abc"))
+            val images = okhttp3.OkHttpClient.Builder().addInterceptor(FnCoverInterceptor(ctx)).build()
+            for ((url, expected) in listOf(cover to "512", large to "1024")) {
+                images.newCall(okhttp3.Request.Builder().url(url).build()).execute().use {
+                    assertEquals(expected, it.body?.string())
+                }
+            }
             repo.setCacheLimitMiB(id,64)
             repeat(2) {
                 val source=FnCachedSource(ctx)

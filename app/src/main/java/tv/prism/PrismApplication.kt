@@ -3,6 +3,7 @@ package tv.prism
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.os.Bundle
 import android.util.AtomicFile
 import android.view.ViewGroup
@@ -10,6 +11,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -25,39 +27,54 @@ import java.util.Locale
 import tv.prism.updates.AppUpdates
 import tv.prism.remote.CrashReportServer
 import tv.prism.remote.qrCodeBitmap
+import tv.prism.ui.isConstrainedRamDevice
 
 /** Records uncaught Java exceptions in each process; Android still handles the fatal crash. */
 class PrismApplication : Application(), ImageLoaderFactory {
     internal val appUpdates by lazy { AppUpdates(this) }
 
-    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient {
-            // Raise per-host concurrency from OkHttp's default 5 so 12–18 artist portraits load in parallel.
-            OkHttpClient.Builder()
-                .addInterceptor(tv.prism.fn.FnCoverInterceptor(this@PrismApplication))
-                .dispatcher(Dispatcher().apply {
-                    maxRequests = 32
-                    maxRequestsPerHost = 12
-                })
-                .build()
+    override fun newImageLoader(): ImageLoader {
+        val constrained = isConstrainedRamDevice(this)
+        return ImageLoader.Builder(this)
+            .okHttpClient {
+                OkHttpClient.Builder()
+                    .addInterceptor(tv.prism.fn.FnCoverInterceptor(this@PrismApplication))
+                    .dispatcher(Dispatcher().apply {
+                        maxRequests = if (constrained) 12 else 24
+                        maxRequestsPerHost = if (constrained) 4 else 8
+                    })
+                    .build()
+            }
+            // RGB_565 halves decoded RAM for opaque album covers with zero visible quality loss on TV.
+            .allowRgb565(true)
+            // Music CDNs frequently send short/no-cache headers on immutable artwork URLs.
+            .respectCacheHeaders(false)
+            .crossfade(false)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(if (constrained) 0.08 else 0.15)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "image_cache"))
+                    .maxSizeBytes(if (constrained) 32L * 1024 * 1024 else 64L * 1024 * 1024)
+                    .build()
+            }
+            .build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { Coil.imageLoader(this).memoryCache?.clear() }
         }
-        // RGB_565 halves decoded RAM for opaque album covers with zero visible quality loss on TV.
-        .allowRgb565(true)
-        // Music CDNs frequently send short/no-cache headers on immutable artwork URLs.
-        .respectCacheHeaders(false)
-        .crossfade(false)
-        .memoryCache {
-            MemoryCache.Builder(this)
-                .maxSizePercent(0.18)
-                .build()
-        }
-        .diskCache {
-            DiskCache.Builder()
-                .directory(File(cacheDir, "image_cache"))
-                .maxSizeBytes(64L * 1024 * 1024)
-                .build()
-        }
-        .build()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+    }
 
     override fun onCreate() {
         super.onCreate()

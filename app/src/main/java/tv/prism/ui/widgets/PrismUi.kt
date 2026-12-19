@@ -110,8 +110,10 @@ import kotlin.math.PI
 import tv.prism.PartyRequestNotice
 import tv.prism.library.Song
 import tv.prism.sources.ArtworkUrls
+import tv.prism.fn.FnMusic
 import tv.prism.ui.LocalDeviceProfile
 import tv.prism.ui.LocalPrismDensity
+import tv.prism.ui.isConstrainedRamDevice
 import tv.prism.ui.requestKeyboardModeIfRemote
 
 enum class AuraVisualTier { Lite, Standard, Rich }
@@ -122,11 +124,8 @@ internal val LocalAuraVisualTier = compositionLocalOf { AuraVisualTier.Standard 
 internal fun rememberAuraVisualTier(): AuraVisualTier {
     val context = LocalContext.current.applicationContext
     return remember(context) {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val lowRam = am?.isLowRamDevice == true
-        val lowHeap = (am?.memoryClass ?: 256) < 128
         when {
-            lowRam || lowHeap || Build.VERSION.SDK_INT < 26 -> AuraVisualTier.Lite
+            isConstrainedRamDevice(context) || Build.VERSION.SDK_INT < 26 -> AuraVisualTier.Lite
             Build.VERSION.SDK_INT >= 31 -> AuraVisualTier.Rich
             else -> AuraVisualTier.Standard
         }
@@ -137,7 +136,8 @@ data class PrismColors(
     val background: Color, val panel: Color, val foreground: Color, val muted: Color,
     val accent: Color, val onAccent: Color, val line: Color, val glow: Color,
 ) {
-    val danger: Color = if (panel.luminance() > .5f) Color(0xFF9B3C30) else Color(0xFFE3A098)
+    val isLight: Boolean = background.luminance() > .5f
+    val danger: Color = if (isLight) Color(0xFFA43335) else Color(0xFFE3A098)
 }
 
 @Composable
@@ -277,7 +277,7 @@ internal fun Modifier.prismOpticalSurface(
 ): Modifier = this.clip(shape).then(
     remember(shape, c, tier, isDialog, washColor, washCenterFraction, borderTint) {
         Modifier.drawWithCache {
-            val isLight = c.background.luminance() > .5f
+            val isLight = c.isLight
             val baseColor = if (isDialog && tier == AuraVisualTier.Rich) {
                 c.panel.copy(alpha = if (isLight) .94f else .92f)
             } else {
@@ -414,7 +414,7 @@ private val QR_AURORA_STOPS = floatArrayOf(
 private val QR_SHEEN_STOPS = floatArrayOf(0.00f, 0.30f, 0.50f, 0.70f, 1.00f)
 
 private fun qrAuroraPalette(c: PrismColors): IntArray {
-    val isLight = c.background.luminance() > .5f
+    val isLight = c.isLight
     val isMono = !isLight && c.accent == c.foreground
     val troughDark = when {
         isLight -> Color(0xFF2B241A)
@@ -447,7 +447,7 @@ private fun qrAuroraPalette(c: PrismColors): IntArray {
 }
 
 private fun qrSheenPalette(c: PrismColors): IntArray {
-    val isLight = c.background.luminance() > .5f
+    val isLight = c.isLight
     val isMono = !isLight && c.accent == c.foreground
     val warmMid = if (isLight) c.glow else c.accent
     val crestPearl = lerp(warmMid, Color.White, if (isMono) 0.90f else 0.76f)
@@ -542,7 +542,7 @@ internal fun PrismQrFrame(
             }
         }
     }
-    val isLight = c.background.luminance() > .5f
+    val isLight = c.isLight
     val shape = RoundedCornerShape(12.dp)
     Box(modifier.drawWithCache {
         val inset = 16.dp.toPx()
@@ -888,14 +888,20 @@ internal data class CoverArtworkSource(
 
 @Composable
 internal fun rememberCoverArtworkSource(artwork: String, sampleSize: Int?): CoverArtworkSource {
-    val preferred = remember(artwork, sampleSize) {
-        if (sampleSize == null) ArtworkUrls.highResOrNull(artwork) else null
+    val tier = LocalAuraVisualTier.current
+    val highResUhd = LocalDeviceProfile.current.uhdWindow && tier != AuraVisualTier.Lite
+    val preferred = remember(artwork, sampleSize, highResUhd) {
+        when {
+            sampleSize != null -> null
+            highResUhd -> FnMusic.largeCoverUrl(artwork) ?: ArtworkUrls.highResOrNull(artwork)
+            else -> ArtworkUrls.highResOrNull(artwork)
+        }
     }
-    var fellBack by remember(artwork, sampleSize) { mutableStateOf(false) }
+    var fellBack by remember(artwork, sampleSize, preferred) { mutableStateOf(false) }
     val usingPreferred = preferred != null && !fellBack
     return CoverArtworkSource(
         url = if (usingPreferred) preferred!! else artwork,
-        placeholderCacheKey = if (usingPreferred) "$artwork#s128" else null,
+        placeholderCacheKey = if (usingPreferred) "$artwork#s${if (highResUhd) 192 else 128}" else null,
         fallbackOnError = {
             if (usingPreferred) {
                 fellBack = true
@@ -905,6 +911,14 @@ internal fun rememberCoverArtworkSource(artwork: String, sampleSize: Int?): Cove
             }
         },
     )
+}
+
+internal fun uhdThumbnailPixels(sample: Int?): Int? = when (sample) {
+    null -> null // Coil measures the player sleeve.
+    in 1..128 -> 192
+    in 129..192 -> 320
+    in 193..320 -> 512
+    else -> sample
 }
 
 @Composable
@@ -918,16 +932,18 @@ internal fun coverRequest(
     val motion = LocalAuraMotion.current
     val rapid = LocalMarqueeSuspended.current
     val tier = LocalAuraVisualTier.current
+    // Fixed pixel thumbnails were sized for 1080p. Keep list and grid decodes bounded.
+    val pixels = if (LocalDeviceProfile.current.uhdWindow && tier != AuraVisualTier.Lite) uhdThumbnailPixels(sampleSize) else sampleSize
     val fade = if (motion && !rapid && tier != AuraVisualTier.Lite) crossfadeMs else 0
-    return remember(context, url, sampleSize, fade, placeholderCacheKey) {
+    return remember(context, url, pixels, fade, placeholderCacheKey) {
         ImageRequest.Builder(context)
             .data(url)
-            .memoryCacheKey(if (sampleSize != null) "$url#s$sampleSize" else "$url#full")
+            .memoryCacheKey(if (pixels != null) "$url#s$pixels" else "$url#full")
             .apply {
                 if (placeholderCacheKey != null) placeholderMemoryCacheKey(placeholderCacheKey)
-                if (sampleSize != null) {
-                    size(sampleSize)
-                    precision(if (sampleSize <= 320) Precision.INEXACT else Precision.EXACT)
+                if (pixels != null) {
+                    size(pixels)
+                    precision(if (pixels <= 320) Precision.INEXACT else Precision.EXACT)
                 }
                 if (fade > 0) crossfade(fade) else crossfade(false)
             }
@@ -936,7 +952,12 @@ internal fun coverRequest(
 }
 
 fun prismColors(theme: String): PrismColors = when (theme) {
-    "porcelain" -> PrismColors(Color(0xFFF4F1EA), Color(0xFFE9E4DA), Color(0xFF252119), Color(0xFF655E52), Color(0xFF8A6626), Color.White, Color(0xFFC9BDAA), Color(0xFFCEB477))
+    "porcelain" -> PrismColors(
+        background = Color(0xFFF2F7F8), panel = Color.White,
+        foreground = Color(0xFF142C36), muted = Color(0xFF4A626D),
+        accent = Color(0xFF00656B), onAccent = Color.White,
+        line = Color(0xFFC2D2D8), glow = Color(0xFF70B9BC),
+    )
     "mono" -> PrismColors(Color(0xFF0A0A0A), Color(0xFF1A1A1A), Color(0xFFF3F3F3), Color(0xFF9A9A9A), Color(0xFFF3F3F3), Color(0xFF111111), Color(0xFF3B3B3B), Color(0xFF777777))
     else -> PrismColors(Color(0xFF08090B), Color(0xFF151619), Color(0xFFF4F0E8), Color(0xFFAAA69E), Color(0xFFE8C78D), Color(0xFF17120B), Color(0xFF333230), Color(0xFFBD863C))
 }
@@ -976,10 +997,13 @@ fun prismColors(theme: String): PrismColors = when (theme) {
 @Composable fun PrismBackground(content: @Composable BoxScope.() -> Unit) {
     val c = LocalPrismColors.current
     Box(Modifier.fillMaxSize().background(c.background).drawWithCache {
-        val keyLight = Brush.linearGradient(
+        val keyLight = if (c.isLight) Brush.linearGradient(
+            0f to c.glow.copy(alpha = .15f), .50f to Color.White.copy(alpha = .68f), 1f to Color.Transparent,
+            start = Offset.Zero, end = Offset(size.width * .86f, size.height),
+        ) else Brush.linearGradient(
             0f to c.glow.copy(alpha = .14f), .34f to c.glow.copy(alpha = .045f), 1f to Color.Transparent,
             start = Offset.Zero, end = Offset(size.width * .78f, size.height))
-        val halo = Brush.radialGradient(listOf(c.glow.copy(alpha = .075f), Color.Transparent),
+        val halo = Brush.radialGradient(listOf(c.glow.copy(alpha = if (c.isLight) .036f else .075f), Color.Transparent),
             center = Offset(size.width * .76f, size.height * .2f), radius = size.width * .52f)
         val floor = Brush.verticalGradient(listOf(Color.Transparent, c.background.copy(alpha = .6f)),
             startY = size.height * .52f, endY = size.height)
@@ -1026,7 +1050,7 @@ fun prismColors(theme: String): PrismColors = when (theme) {
     }
 }
 
-/* Disabled actions stay in place at 42% alpha instead of vanishing, so the row
+/* Disabled actions stay in place with lower opacity, so the row
    layout never shifts under the remote. */
 @Composable fun PrismAction(
     label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -1050,17 +1074,18 @@ fun prismColors(theme: String): PrismColors = when (theme) {
     Box(modifier.heightIn(min = 42.dp)
         .then(if (enabled) Modifier.auraFocus(RoundedCornerShape(50), scale = 1f,
             ring = if (destructive) c.danger else if (primary) c.foreground else null) else Modifier)
-        .alpha(if (enabled) 1f else .42f)
+        .alpha(if (enabled) 1f else if (c.isLight) .56f else .42f)
         .clip(RoundedCornerShape(50))
         .then(when {
-            highlighted -> Modifier.border(1.dp, c.accent.copy(alpha = .38f), RoundedCornerShape(50))
+            highlighted -> Modifier.border(1.dp, c.accent.copy(alpha = if (c.isLight) .55f else .38f), RoundedCornerShape(50))
             !primary && !destructive -> Modifier.border(1.dp, c.line, RoundedCornerShape(50))
             else -> Modifier
         })
         .background(when {
             destructive -> c.danger.copy(alpha = .12f)
             primary -> c.accent
-            highlighted -> c.accent.copy(alpha = .14f)
+            highlighted -> c.accent.copy(alpha = if (c.isLight) .10f else .14f)
+            c.isLight -> c.panel
             else -> c.foreground.copy(alpha = .055f)
         })
         .then(if (enabled) Modifier.tvClickable(onClick, onLongPress) else Modifier.semantics { disabled() })
@@ -1153,7 +1178,15 @@ fun prismColors(theme: String): PrismColors = when (theme) {
         .semantics { this.selected = selected }
         .padding(horizontal = 18.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.width(IntrinsicSize.Max), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, color = if (selected || focused || hovered) c.foreground else idle, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
+            Text(label, color = when {
+                c.isLight && selected -> c.accent
+                selected || focused || hovered -> c.foreground
+                else -> idle
+            }, fontSize = 16.sp, fontWeight = when {
+                c.isLight && selected -> FontWeight.SemiBold
+                selected -> FontWeight.Medium
+                else -> FontWeight.Normal
+            }, maxLines = 1)
             Spacer(Modifier.height(5.dp))
             Box(Modifier.fillMaxWidth().height(2.dp).background(if (showIndicator && previewed) c.accent else Color.Transparent, CircleShape))
         }
@@ -1279,7 +1312,8 @@ internal fun MusicArtwork(title: String, artwork: String, modifier: Modifier = M
         title.trim().let { if (it.isEmpty()) "♪" else String(Character.toChars(it.codePointAt(0))).uppercase(java.util.Locale.ROOT) }
     }
     val gradient = remember(c, title) {
-        val tint = Color.hsv(((title.hashCode() % 360 + 360) % 360).toFloat(), .32f, .58f)
+        val tint = if (title.isEmpty() && c.isLight) c.glow
+            else Color.hsv(((title.hashCode() % 360 + 360) % 360).toFloat(), .32f, .58f)
         Brush.linearGradient(listOf(lerp(c.panel, tint, .32f), c.panel))
     }
     val measure = rememberTextMeasurer(cacheSize = 1)
