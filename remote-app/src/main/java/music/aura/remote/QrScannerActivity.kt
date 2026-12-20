@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -16,10 +17,13 @@ import android.media.ImageReader
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Size as AndroidSize
 import android.view.Surface
 import android.view.TextureView
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +57,30 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+
+/**
+ * Pack a Camera2 Y-plane buffer safely into a tight `width * height` byte array.
+ * Many Android devices report `rowStride > width` and omit trailing padding on the last row,
+ * which crashes ZXing if the raw buffer and stride are handed over directly.
+ */
+internal fun packYPlane(src: ByteArray, width: Int, height: Int, rowStride: Int): ByteArray {
+    if (width <= 0 || height <= 0) return ByteArray(0)
+    val out = ByteArray(width * height)
+    if (rowStride == width && src.size >= out.size) {
+        System.arraycopy(src, 0, out, 0, out.size)
+        return out
+    }
+    var y = 0
+    while (y < height) {
+        val srcStart = y * rowStride
+        if (srcStart >= src.size) break
+        val available = (src.size - srcStart).coerceAtMost(width)
+        System.arraycopy(src, srcStart, out, y * width, available)
+        y++
+    }
+    return out
+}
 
 class QrScannerActivity : ComponentActivity() {
     private var cameraDevice: CameraDevice? = null
@@ -61,6 +89,7 @@ class QrScannerActivity : ComponentActivity() {
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
     private var textureView: TextureView? = null
+    private var previewSize: AndroidSize = AndroidSize(1280, 720)
     private val decoded = AtomicBoolean(false)
     private var torchOn by mutableStateOf(false)
     private var hintText by mutableStateOf("将电视上的手机遥控二维码放入框内")
@@ -75,31 +104,50 @@ class QrScannerActivity : ComponentActivity() {
         )
     }
 
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startThread()
+            textureView?.let { tv ->
+                tv.surfaceTexture?.let { openCamera(it, tv.width, tv.height) }
+            }
+        } else {
+            hintText = "未授予相机权限，请返回使用局域网发现或粘贴链接"
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.setBackgroundColor(0xFF000000.toInt())
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
+            permissionLauncher.launch(Manifest.permission.CAMERA)
         }
         setContent {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 AndroidView(
                     factory = { ctx ->
-                        TextureView(ctx).also { tv ->
-                            textureView = tv
-                            tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        TextureView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                                     if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                                        openCamera(st)
+                                        openCamera(st, w, h)
                                     }
                                 }
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                    configurePreviewTransform(w, h)
+                                }
                                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                                     closeCamera()
                                     return true
                                 }
                                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                             }
-                        }
+                        }.also { textureView = it }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -140,15 +188,6 @@ class QrScannerActivity : ComponentActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_CAMERA && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            textureView?.surfaceTexture?.let { openCamera(it) }
-        } else {
-            hintText = "未授予相机权限，请返回使用局域网发现或粘贴链接"
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         startThread()
@@ -156,7 +195,7 @@ class QrScannerActivity : ComponentActivity() {
         if (tv != null && tv.isAvailable && cameraDevice == null &&
             checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         ) {
-            openCamera(tv.surfaceTexture ?: return)
+            openCamera(tv.surfaceTexture ?: return, tv.width, tv.height)
         }
     }
 
@@ -167,7 +206,7 @@ class QrScannerActivity : ComponentActivity() {
     }
 
     private fun startThread() {
-        if (cameraThread != null) return
+        if (cameraThread != null && cameraHandler != null) return
         cameraThread = HandlerThread("AuraQrCamera").also {
             it.start()
             cameraHandler = Handler(it.looper)
@@ -181,17 +220,66 @@ class QrScannerActivity : ComponentActivity() {
         cameraHandler = null
     }
 
+    private fun pickSize(choices: Array<AndroidSize>?, targetW: Int, targetH: Int, maxW: Int): AndroidSize {
+        if (choices.isNullOrEmpty()) return AndroidSize(targetW, targetH)
+        val bounded = choices.filter { it.width <= maxW && it.height <= maxW }.ifEmpty { choices.toList() }
+        val targetRatio = targetW.toFloat() / targetH.toFloat()
+        return bounded.minByOrNull { sz ->
+            val ratioDiff = abs((sz.width.toFloat() / sz.height.toFloat()) - targetRatio)
+            val areaDiff = abs((sz.width * sz.height) - (targetW * targetH)).toFloat() / (targetW * targetH)
+            ratioDiff * 2.0f + areaDiff
+        } ?: choices.first()
+    }
+
+    private fun configurePreviewTransform(viewW: Int, viewH: Int) {
+        val tv = textureView ?: return
+        if (viewW <= 0 || viewH <= 0 || previewSize.width <= 0 || previewSize.height <= 0) return
+        // Back camera buffers are typically landscape relative to portrait phone view.
+        val bufW = previewSize.height.toFloat()
+        val bufH = previewSize.width.toFloat()
+        val viewRatio = viewW.toFloat() / viewH.toFloat()
+        val bufRatio = bufW / bufH
+        val scaleX: Float
+        val scaleY: Float
+        if (bufRatio > viewRatio) {
+            scaleX = bufRatio / viewRatio
+            scaleY = 1f
+        } else {
+            scaleX = 1f
+            scaleY = viewRatio / bufRatio
+        }
+        val matrix = Matrix()
+        matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+        tv.setTransform(matrix)
+    }
+
     @SuppressLint("MissingPermission")
-    private fun openCamera(surfaceTexture: SurfaceTexture) {
+    private fun openCamera(surfaceTexture: SurfaceTexture, viewW: Int, viewH: Int) {
         if (cameraDevice != null) return
-        val manager = getSystemService(CameraManager::class.java) ?: return
-        val cameraId = manager.cameraIdList.firstOrNull { id ->
-            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-                CameraCharacteristics.LENS_FACING_BACK
-        } ?: manager.cameraIdList.firstOrNull() ?: return
-        surfaceTexture.setDefaultBufferSize(1280, 720)
+        startThread()
+        val handler = cameraHandler ?: return
+        val manager = getSystemService(CameraManager::class.java) ?: run {
+            hintText = "当前设备无法访问相机服务"
+            return
+        }
+        val cameraId = runCatching {
+            manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                    CameraCharacteristics.LENS_FACING_BACK
+            } ?: manager.cameraIdList.firstOrNull()
+        }.getOrNull() ?: run {
+            hintText = "未检测到可用摄像头"
+            return
+        }
+        val streamMap = runCatching {
+            manager.getCameraCharacteristics(cameraId).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        }.getOrNull()
+        previewSize = pickSize(streamMap?.getOutputSizes(SurfaceTexture::class.java), 1280, 720, 1920)
+        val analyzeSize = pickSize(streamMap?.getOutputSizes(ImageFormat.YUV_420_888), 640, 480, 1280)
+        surfaceTexture.setDefaultBufferSize(previewSize.width, previewSize.height)
+        runOnUiThread { configurePreviewTransform(viewW, viewH) }
         val previewSurface = Surface(surfaceTexture)
-        val ir = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2).also { readerView ->
+        val ir = ImageReader.newInstance(analyzeSize.width, analyzeSize.height, ImageFormat.YUV_420_888, 2).also { readerView ->
             imageReader = readerView
             readerView.setOnImageAvailableListener({ imgReader ->
                 val img = imgReader.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -199,10 +287,12 @@ class QrScannerActivity : ComponentActivity() {
                     if (decoded.get()) return@setOnImageAvailableListener
                     val plane = img.planes[0]
                     val buf = plane.buffer
-                    val data = ByteArray(buf.remaining())
-                    buf.get(data)
+                    val rawBytes = ByteArray(buf.remaining())
+                    buf.get(rawBytes)
+                    val packed = packYPlane(rawBytes, img.width, img.height, plane.rowStride)
+                    if (packed.size != img.width * img.height) return@setOnImageAvailableListener
                     val source = PlanarYUVLuminanceSource(
-                        data, plane.rowStride, img.height, 0, 0, img.width, img.height, false,
+                        packed, img.width, img.height, 0, 0, img.width, img.height, false,
                     )
                     val bitmap = BinaryBitmap(HybridBinarizer(source))
                     val raw = runCatching { reader.decodeWithState(bitmap).text }.getOrNull().orEmpty()
@@ -220,10 +310,12 @@ class QrScannerActivity : ComponentActivity() {
                             runOnUiThread { hintText = "这不是极光音乐电视的遥控二维码" }
                         }
                     }
+                } catch (_: Throwable) {
+                    reader.reset()
                 } finally {
                     img.close()
                 }
-            }, cameraHandler)
+            }, handler)
         }
         runCatching {
             manager.openCamera(
@@ -245,12 +337,20 @@ class QrScannerActivity : ComponentActivity() {
                                 object : CameraCaptureSession.StateCallback() {
                                     override fun onConfigured(session: CameraCaptureSession) {
                                         captureSession = session
-                                        runCatching { session.setRepeatingRequest(req.build(), null, cameraHandler) }
+                                        runCatching {
+                                            session.setRepeatingRequest(req.build(), null, handler)
+                                        }.onFailure {
+                                            runOnUiThread { hintText = "相机预览启动失败，请返回重试" }
+                                        }
                                     }
-                                    override fun onConfigureFailed(session: CameraCaptureSession) = Unit
+                                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                                        runOnUiThread { hintText = "相机预览配置失败，请返回重试" }
+                                    }
                                 },
-                                cameraHandler,
+                                handler,
                             )
+                        }.onFailure {
+                            runOnUiThread { hintText = "无法创建相机会话，请返回重试" }
                         }
                     }
 
@@ -262,22 +362,26 @@ class QrScannerActivity : ComponentActivity() {
                     override fun onError(device: CameraDevice, error: Int) {
                         device.close()
                         cameraDevice = null
+                        runOnUiThread { hintText = "相机启动出错（错误码 $error），请返回重试" }
                     }
                 },
-                cameraHandler,
+                handler,
             )
+        }.onFailure {
+            hintText = "打开相机失败：${it.message ?: "请检查权限"}"
         }
     }
 
     private fun toggleTorch() {
         val req = requestBuilder ?: return
         val session = captureSession ?: return
+        val handler = cameraHandler ?: return
         torchOn = !torchOn
         req.set(
             CaptureRequest.FLASH_MODE,
             if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
         )
-        runCatching { session.setRepeatingRequest(req.build(), null, cameraHandler) }
+        runCatching { session.setRepeatingRequest(req.build(), null, handler) }
     }
 
     private fun closeCamera() {
@@ -292,6 +396,5 @@ class QrScannerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_URL = "aura_remote_url"
-        private const val REQ_CAMERA = 1001
     }
 }

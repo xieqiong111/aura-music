@@ -7,8 +7,11 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -67,6 +70,8 @@ class RemoteMainActivity : ComponentActivity() {
 
     private var activeUrl by mutableStateOf<String?>(null)
     private var webError by mutableStateOf<String?>(null)
+    private var pageLoading by mutableStateOf(false)
+    private var pageHadError = false
     private var manualInput by mutableStateOf("")
     private var connectStatus by mutableStateOf("")
     private var discoveredTvs by mutableStateOf<List<DiscoveredTv>>(emptyList())
@@ -91,6 +96,7 @@ class RemoteMainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.setBackgroundColor(0xFF0D1014.toInt())
         historyUrls = loadHistory()
         volumeControlEnabled = getSharedPreferences("remote_prefs", MODE_PRIVATE).getBoolean("volume_keys", true)
         discovery = LanDiscovery(this) { list ->
@@ -374,36 +380,125 @@ class RemoteMainActivity : ComponentActivity() {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         setBackgroundColor(AndroidColor.parseColor("#0D1014"))
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.cacheMode = WebSettings.LOAD_NO_CACHE
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.mediaPlaybackRequiresUserGesture = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val target = request?.url ?: return false
+                                val scheme = target.scheme?.lowercase().orEmpty()
+                                val targetHost = target.host.orEmpty()
+                                val baseHost = RemoteUrlParser.parse(url)?.host.orEmpty()
+                                if ((scheme == "http" || scheme == "https") && targetHost == baseHost) {
+                                    return false
+                                }
+                                if (scheme == "http" || scheme == "https") {
+                                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, target)) }
+                                    return true
+                                }
+                                return true
+                            }
+
+                            override fun onPageStarted(
+                                view: WebView?,
+                                startedUrl: String?,
+                                favicon: android.graphics.Bitmap?,
+                            ) {
+                                runOnUiThread {
+                                    pageHadError = false
+                                    pageLoading = true
+                                    webError = null
+                                }
+                            }
+
                             override fun onReceivedError(
                                 view: WebView?,
                                 request: WebResourceRequest?,
                                 error: WebResourceError?,
                             ) {
                                 if (request?.isForMainFrame == true) {
-                                    runOnUiThread { webError = "暂时无法连接电视，请确认电视端「手机遥控」已开启且在同一 Wi-Fi" }
+                                    val code = error?.errorCode ?: -1
+                                    val desc = error?.description?.toString().orEmpty()
+                                    runOnUiThread {
+                                        pageHadError = true
+                                        pageLoading = false
+                                        webError = "暂时无法连接电视（$code${if (desc.isNotBlank()) " · $desc" else ""}），请确认电视端「手机遥控」已开启且在同一 Wi-Fi"
+                                    }
                                 }
                             }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?,
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    val status = errorResponse?.statusCode ?: 0
+                                    if (status >= 400) {
+                                        runOnUiThread {
+                                            pageHadError = true
+                                            pageLoading = false
+                                            webError = "电视端返回 HTTP $status，可能是二维码已过期，请重新扫码连接"
+                                        }
+                                    }
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                                runOnUiThread { webError = null }
+                                runOnUiThread {
+                                    pageLoading = false
+                                    if (!pageHadError) webError = null
+                                }
                             }
                         }
+                        tag = url
+                        pageHadError = false
+                        pageLoading = true
                         loadUrl(url)
                         webView = this
                     }
                 },
                 update = { wv ->
-                    if (wv.url != url && webError == null) wv.loadUrl(url)
+                    if (wv.tag != url) {
+                        wv.tag = url
+                        pageHadError = false
+                        pageLoading = true
+                        webError = null
+                        wv.loadUrl(url)
+                    }
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+
+            if (pageLoading && webError == null) {
+                Box(
+                    Modifier.fillMaxSize().background(bg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("正在连接电视…", color = gold, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("请保持手机与电视在同一 Wi-Fi", color = muted, fontSize = 12.sp)
+                    }
+                }
+            }
 
             // Subtle floating switch-TV pill in top-right safe area
             Row(

@@ -491,7 +491,7 @@
     --am-badge-border:rgba(243,234,216,.46);
   }
   body[data-tab="apple"]{background:#0d1014;color:#fff}
-  body[data-tab="apple"] .shell{max-width:none;padding:0;min-height:100dvh}
+  body[data-tab="apple"] .shell{max-width:none;padding:0;min-height:100vh;min-height:100dvh}
   body[data-tab="apple"] .top,
   body[data-tab="apple"] #status,
   body[data-tab="apple"] #connection-help{display:none!important}
@@ -509,6 +509,7 @@
 
   #panel-apple{
     position:relative;
+    height:100vh;
     height:100dvh;
     overflow:hidden;
     padding:max(20px,env(safe-area-inset-top)) 24px calc(76px + env(safe-area-inset-bottom));

@@ -11,7 +11,8 @@
         android:label="极光遥控"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.AuraRemote"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".RemoteMainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
