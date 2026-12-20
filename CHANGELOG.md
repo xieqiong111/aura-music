@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Aura Music & 极光遥控 v0.13.1
+- **电视端播放体验升级**：新增播放页歌词开关（「词」按钮 / 菜单 / 设置，关闭后居中展示大封面）、Apple Music 风格 4 角封面自适应变色背景（保留白瓷 4K 轻量路径）、以及「放大沉浸式」模式（超大字号歌词 / 放大封面与自动护屏支持）。
+- **手机遥控体验升级**：修复「唱片」页从歌词切回封面导致歌曲重新播放的问题；新增完整「曲库」标签页，可在手机端自由浏览并点播飞牛音乐（歌单、专辑、全部歌曲、歌手、收藏、最近添加/播放、常听排行、文件夹、风格、漫游）与本机曲库（收藏、自建歌单、最近播放）。
+- **新增独立安卓遥控器 App（`Aura-Remote.apk`）**：新增「极光遥控」（`music.aura.remote`）独立手机端安装包，支持内置 Camera2 + ZXing 扫码连接、电视局域网 mDNS 自动发现、历史重连、硬件返回键与音量键直控电视。
+
+## 0.13.0
+
 ### Aura Music（`aura/development` 增量演进）
 - **CI / 发布流水线独立化**：修复 `.github/workflows/{ci,pages,release}.yml` 对 `aura/development` 分支的触发条件，集成纯 JVM DSP、Media3 适配、FnWire 协议向量与 R8 安全护栏验证；更新源默认指向 `xieqiong111/aura-music`，发布资产改为 `Aura-Music.apk`，支持 `AURA_KEYSTORE_*` 优先应用签名（兼容历史 `PRISM_KEYSTORE_*`）。
 - **飞牛音乐（FnMusic）深度适配与双端同步**：新增 FN Connect 多节点按序故障切换、只读接口网络抖动/5xx 退避重试、播放中途断流 `Range` 自动重连并核验 `ETag`/`Last-Modified` 一致性（`FnStreamReader`）、分服务器 5 分钟 TTL / 128 页 LRU 目录缓存（`FnMetadataCache`）、原地编辑服务器配置、`collectAllTracks` 全专辑/完整歌单/全分类连播（50 页 / 3000 曲上限防静默截断）及 TV / 手机 H5 跨页面实时收藏与歌单状态同步。
