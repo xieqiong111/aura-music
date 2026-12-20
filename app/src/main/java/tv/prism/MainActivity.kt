@@ -3815,6 +3815,9 @@ class MainActivity : ComponentActivity() {
             if (badges.primary.isNotBlank()) add(badges.primary)
             badges.tags.forEach { add(it.label) }
         }
+        val streamSpecLine = badges.tags.joinToString(" · ") { it.label }
+        val activeArtwork = (stream?.artwork?.takeIf { it.isNotBlank() } ?: current?.artwork.orEmpty())
+        val activeAlbum = (stream?.album?.takeIf { it.isNotBlank() } ?: current?.album.orEmpty())
         return PhoneRemoteSnapshot().apply {
             playback(
                 queue = queue, queueIndex = queueIndex, order = playbackIndices(), offset = phoneQueueOffset,
@@ -3855,6 +3858,11 @@ class MainActivity : ComponentActivity() {
                 personalRadarActive = ActiveQueue.personalRadar?.hasMore == true,
                 personalRadarSource = ActiveQueue.personalRadar?.sourceName.orEmpty(),
                 personalRadarLoading = personalRadarLoading,
+                hasCover = activeArtwork.isNotBlank(),
+                album = activeAlbum,
+                streamSpec = streamSpecLine,
+                audioPrimary = badges.primary,
+                dolbyBadge = badges.dolbyCoverBadge.orEmpty(),
             )
             preferences(
                 miniLyrics = showMiniLyrics, theme = theme, reduceMotion = reduceMotion,
@@ -3889,6 +3897,117 @@ class MainActivity : ComponentActivity() {
             }
             activity(status, page, playerOpen, busy, restoringBackup, restoreMessage, restoreFailed, contentTasks)
         }.encode()
+    }
+
+    private val remoteCoverCache = object : LinkedHashMap<String, Pair<String, ByteArray>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, ByteArray>>?) = size > 8
+    }
+    private val remoteCoverHttp by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
+    internal fun loadRemoteCover(songKey: String): Pair<String, ByteArray>? {
+        val song = if (songKey.isBlank()) {
+            playbackSong() ?: queue.getOrNull(queueIndex)
+        } else {
+            playbackSong()?.takeIf { it.key == songKey }
+                ?: queue.getOrNull(queueIndex)?.takeIf { it.key == songKey }
+                ?: queue.firstOrNull { it.key == songKey }
+        } ?: return null
+        val artwork = song.artwork.trim()
+        if (artwork.isBlank()) return null
+        synchronized(remoteCoverCache) { remoteCoverCache[artwork] }?.let { return it }
+        val maxBytes = 2 * 1024 * 1024
+        fun readBounded(input: java.io.InputStream): ByteArray? {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) return null
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray().takeIf { it.isNotEmpty() }
+        }
+        fun detectMime(declared: String?, bytes: ByteArray): String {
+            val clean = declared?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+            if (clean.startsWith("image/")) return clean
+            return when {
+                bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+                    bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "image/png"
+                bytes.size >= 12 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+                    bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() -> "image/webp"
+                else -> "image/jpeg"
+            }
+        }
+        val fetched: Pair<String, ByteArray>? = runCatching {
+            when {
+                artwork.startsWith("https://${tv.prism.fn.FnMusic.HOST}/cover/") -> {
+                    val parsed = okhttp3.HttpUrl.Companion.run { artwork.toHttpUrlOrNull() } ?: return null
+                    val segments = parsed.pathSegments
+                    if (segments.size < 3 || segments[0] != "cover") return null
+                    val response = tv.prism.fn.FnMusic.get(this).openResource(segments[1], segments[2], cover = true, largeCover = false)
+                    response.use { res ->
+                        if (!res.isSuccessful) return null
+                        val body = res.body ?: return null
+                        val bytes = body.byteStream().use(::readBounded) ?: return null
+                        detectMime(res.header("Content-Type"), bytes) to bytes
+                    }
+                }
+                artwork.startsWith("content://") -> {
+                    val uri = android.net.Uri.parse(artwork)
+                    val mime = contentResolver.getType(uri)
+                    val bytes = contentResolver.openInputStream(uri)?.use(::readBounded) ?: return null
+                    detectMime(mime, bytes) to bytes
+                }
+                artwork.startsWith("http://") || artwork.startsWith("https://") -> {
+                    val req = okhttp3.Request.Builder().url(artwork).build()
+                    remoteCoverHttp.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return null
+                        val body = res.body ?: return null
+                        val bytes = body.byteStream().use(::readBounded) ?: return null
+                        detectMime(res.header("Content-Type"), bytes) to bytes
+                    }
+                }
+                else -> null
+            }
+        }.getOrNull()
+        if (fetched != null) {
+            synchronized(remoteCoverCache) { remoteCoverCache[artwork] = fetched }
+        }
+        return fetched
+    }
+
+    internal fun phoneLyricsJson(songKey: String): String {
+        val current = queue.getOrNull(queueIndex)
+        val currentKey = current?.key.orEmpty()
+        if (songKey.isNotBlank() && songKey != currentKey) {
+            return JSONObject()
+                .put("songKey", songKey)
+                .put("subLyrics", subLyrics)
+                .put("lines", JSONArray())
+                .toString()
+        }
+        val lines = JSONArray()
+        lyrics.take(400).forEach { line ->
+            val obj = JSONObject()
+                .put("t", (line.timeMs + lyricCalibrationMs).coerceAtLeast(0L))
+                .put("l", line.text)
+            if (line.supportingLines.isNotEmpty()) {
+                obj.put("s", line.supportingLines.joinToString("\n"))
+            }
+            lines.put(obj)
+        }
+        return JSONObject()
+            .put("songKey", currentKey)
+            .put("subLyrics", subLyrics)
+            .put("lines", lines)
+            .toString()
     }
 
     internal fun togglePhonePlayback() = togglePlayback()

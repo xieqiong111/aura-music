@@ -233,9 +233,15 @@ internal fun MainActivity.AuraLibraryPage(
             loadedBatch = page
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             pageFailed = true
-            if (page == 1) problem = "无法读取这一页。请检查飞牛音乐连接、权限或接口支持。"
+            if (page == 1) {
+                val msg = e.message?.trim().orEmpty()
+                val safeMsg = if (msg.isNotBlank() && !msg.contains("http", ignoreCase = true) && !msg.contains("token", ignoreCase = true)) {
+                    msg.take(120)
+                } else ""
+                problem = safeMsg.ifBlank { "无法读取这一页。请检查飞牛音乐连接、权限或接口支持。" }
+            }
         } finally {
             loading = false
         }
@@ -625,6 +631,8 @@ internal fun MainActivity.AuraLibraryPage(
                         Text(when {
                             loc.kind == FnKind.SEARCH && loc.query.isBlank() -> "输入关键词，在当前服务器中查找音乐。"
                             loc.kind == FnKind.SEARCH -> "没找到相关音乐，换个关键词试试。"
+                            loc.kind == FnKind.MOST_PLAYED -> "还没有播放记录，多听几首就会生成常听排行。"
+                            loc.kind == FnKind.RECENT_PLAYED -> "还没有最近播放记录。"
                             loc.kind == FnKind.FAVORITES -> "长按歌曲选择收藏，或在播放页按爱心。"
                             loc.kind == FnKind.PLAYLISTS -> "先创建歌单，再长按歌曲添加。"
                             else -> "这里暂时没有内容。"

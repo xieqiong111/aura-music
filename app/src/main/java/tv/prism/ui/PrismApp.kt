@@ -1017,6 +1017,8 @@ internal fun MainActivity.PrismApp() {
             phoneSessions.openRemote(
                 snapshot = { clientId -> phoneSnapshot(importTargetPlugin()?.displayName.orEmpty(), importCapablePlugins().size, clientId) },
                 command = commands::execute,
+                cover = { key -> loadRemoteCover(key) },
+                lyricsProvider = { key -> phoneLyricsJson(key) },
             )
             issuedSession = phoneSessions.remoteSession
         }

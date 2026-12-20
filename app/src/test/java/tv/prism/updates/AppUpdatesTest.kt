@@ -49,5 +49,25 @@ class AppUpdatesTest {
                 .put("browser_download_url", "https://github.com/shellvon/prismaura-tv/releases/download/v0.13.1/Aura-Music.apk")
         }
         assertTrue(runCatching { AppUpdates.parseRelease(foreign, "GitHub", "xieqiong111/aura-music") }.isFailure)
+
+        val versionedBodyHash = JSONObject()
+            .put("tag_name", "v0.13.2")
+            .put("draft", false)
+            .put("prerelease", false)
+            .put("html_url", "https://github.com/xieqiong111/aura-music/releases/tag/v0.13.2")
+            .put("body", "Release notes\n$digest  Aura-Music-v0.13.2.apk\n")
+            .put(
+                "assets",
+                JSONArray().put(
+                    JSONObject()
+                        .put("name", "Aura-Music-v0.13.2.apk")
+                        .put("state", "uploaded")
+                        .put("size", 2048L)
+                        .put("browser_download_url", "https://github.com/xieqiong111/aura-music/releases/download/v0.13.2/Aura-Music-v0.13.2.apk"),
+                ),
+            )
+        val parsedFallback = AppUpdates.parseRelease(versionedBodyHash, "GitHub", "xieqiong111/aura-music")
+        assertEquals("v0.13.2", parsedFallback.tag)
+        assertEquals(digest, parsedFallback.sha256)
     }
 }

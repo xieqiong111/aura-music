@@ -157,7 +157,12 @@ internal class PhoneSessions(
 
     /* The remote panel is meant to stay open while someone browses the TV. It lives half an
        hour from the last phone heartbeat; hiding the QR only hides the dialog. */
-    internal fun openRemote(snapshot: (clientId: String) -> String, command: suspend (clientId: String, String) -> String) {
+    internal fun openRemote(
+        snapshot: (clientId: String) -> String,
+        command: suspend (clientId: String, String) -> String,
+        cover: ((songKey: String) -> Pair<String, ByteArray>?)? = null,
+        lyricsProvider: ((songKey: String) -> String)? = null,
+    ) {
         closeSession(true)
         try {
             lateinit var session: PhoneInput
@@ -165,6 +170,8 @@ internal class PhoneSessions(
                 context = context,
                 snapshot = snapshot,
                 command = command,
+                cover = cover,
+                lyricsProvider = lyricsProvider,
                 theme = themeProvider(),
                 /* Only count active /state and /action heartbeats carrying the tab's cid: the
                    initial HTML GET has no cid and would otherwise register a second IP|UA entry

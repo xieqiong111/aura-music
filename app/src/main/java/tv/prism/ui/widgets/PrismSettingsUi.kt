@@ -344,7 +344,7 @@ internal fun AppUpdateDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (release != null) "PrismAura ${release.tag}" else "检查更新", color = c.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                    Text(if (release != null) "Aura Music ${release.tag}" else "检查更新", color = c.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium)
                     Text("当前 ${BuildConfig.VERSION_NAME}" + (release?.let { " · ${updateSize(it.size)} · ${it.source}" } ?: ""), color = c.muted, fontSize = 12.sp)
                 }
                 AuraIconButton("close", "关闭", { if (state.busy) onCancel(); onDismiss() }, Modifier.focusRequester(closeFocus).focusProperties {

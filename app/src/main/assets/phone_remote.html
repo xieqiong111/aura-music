@@ -292,9 +292,9 @@
   .foot{margin:6px 0 0;font-size:10px;color:var(--muted);text-align:center;line-height:1.7;opacity:.85}
 
   /* 底部标签栏位置永远不动：换页只换上面那块内容，没有任何按钮会因为展开而挪位。 */
-  .tabs{flex:none;display:grid;grid-template-columns:repeat(4,1fr);gap:3px;
+  .tabs{flex:none;display:grid;grid-template-columns:repeat(5,1fr);gap:2px;
     padding:6px 10px calc(7px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface)}
-  .tabs.has-cloud{grid-template-columns:repeat(5,1fr)}
+  .tabs.has-cloud{grid-template-columns:repeat(6,1fr)}
   .tabs.party{grid-template-columns:repeat(2,1fr)}
   .party-banner{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:14px;
     border:1px solid var(--accent-border);background:var(--accent-soft);font-size:12px;line-height:1.5;color:var(--fg)}
@@ -461,6 +461,430 @@
     transform:translateX(-50%) translateY(12px);background:var(--fg);color:var(--bg);padding:10px 16px;
     border-radius:11px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:88vw;z-index:50}
   #toast.on{opacity:.95;transform:translateX(-50%) translateY(0)}
+
+  /* Cover art thumbnail on original Play card */
+  .now-head{display:flex;align-items:center;gap:14px;margin-bottom:4px}
+  .now-head-copy{flex:1;min-width:0}
+  .now-head-copy h2{margin-top:4px;margin-bottom:2px}
+  .now-head-copy .artist{margin:0}
+  .play-cover-wrap{position:relative;flex:none;width:68px;height:68px;padding:0;border:1px solid var(--line);border-radius:12px;
+    overflow:hidden;background:var(--accent-soft);display:grid;place-items:center;color:var(--accent);cursor:pointer;
+    box-shadow:0 6px 18px rgba(0,0,0,.22)}
+  .play-cover-wrap:active{transform:scale(.95)}
+  .play-cover-wrap img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+  .play-cover-wrap img[hidden]{display:none}
+  .play-cover-wrap svg{width:26px;height:26px;opacity:.7;fill:none;stroke:currentColor;stroke-width:1.7}
+
+  /* Tab bar compact fit for 5-6 tabs */
+  .tabs .tab{min-width:0;padding-left:2px;padding-right:2px;font-size:10px}
+  .tabs .tab svg{width:19px;height:19px}
+
+  /* Dedicated Apple Music-style Cover-Adaptive Now Playing Page */
+  :root{
+    --am-c1:#23444b;
+    --am-c2:#192832;
+    --am-c3:#151d24;
+    --am-c4:#2e4a52;
+    --am-emblem:#f3ead8;
+    --am-badge-bg1:rgba(24,28,32,.78);
+    --am-badge-bg2:rgba(12,14,18,.72);
+    --am-badge-border:rgba(243,234,216,.46);
+  }
+  body[data-tab="apple"]{background:#0d1014;color:#fff}
+  body[data-tab="apple"] .shell{max-width:none;padding:0;min-height:100dvh}
+  body[data-tab="apple"] .top,
+  body[data-tab="apple"] #status,
+  body[data-tab="apple"] #connection-help{display:none!important}
+  body[data-tab="apple"] .main{padding:0;overflow:visible}
+  body[data-tab="apple"] .tabs{
+    position:fixed;left:0;right:0;bottom:0;z-index:20;
+    background:rgba(16,18,22,.36);
+    -webkit-backdrop-filter:blur(26px) saturate(1.4);
+    backdrop-filter:blur(26px) saturate(1.4);
+    border-top:1px solid rgba(255,255,255,.12);
+  }
+  body[data-tab="apple"] .tabs .tab{color:rgba(255,255,255,.56)}
+  body[data-tab="apple"] .tabs .tab.on{color:#fff}
+  body[data-tab="apple"] .tabs .tab.on::before{background:rgba(255,255,255,.85)}
+
+  #panel-apple{
+    position:relative;
+    min-height:100dvh;
+    padding:max(20px,env(safe-area-inset-top)) 24px calc(76px + env(safe-area-inset-bottom));
+    display:flex;
+    flex-direction:column;
+    justify-content:space-between;
+    max-width:520px;
+    margin:0 auto;
+    color:#fff;
+    z-index:1;
+    box-sizing:border-box;
+  }
+  #panel-apple[hidden]{display:none!important}
+
+  .am-bg{
+    position:fixed;
+    inset:0;
+    z-index:-1;
+    overflow:hidden;
+    background:#101418;
+    pointer-events:none;
+  }
+  .am-bg-mesh{
+    position:absolute;
+    inset:-25%;
+    background:
+      radial-gradient(65% 58% at 22% 18%, var(--am-c1) 0%, transparent 72%),
+      radial-gradient(60% 56% at 84% 26%, var(--am-c4) 0%, transparent 70%),
+      radial-gradient(72% 62% at 28% 82%, var(--am-c2) 0%, transparent 74%),
+      radial-gradient(68% 64% at 82% 86%, var(--am-c3) 0%, transparent 72%),
+      linear-gradient(160deg, var(--am-c2) 0%, var(--am-c3) 100%);
+    transition:background 900ms ease, filter 700ms ease;
+    filter:saturate(1.22);
+    animation:amDrift 22s ease-in-out infinite alternate;
+  }
+  body[data-reduce-motion="true"] .am-bg-mesh{animation:none}
+  @keyframes amDrift{
+    0%{transform:translate3d(-1.5%,-1.5%,0) scale(1.04)}
+    50%{transform:translate3d(2%,1%,0) scale(1.08)}
+    100%{transform:translate3d(-1%,2%,0) scale(1.05)}
+  }
+  .am-bg-img{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    filter:blur(58px) saturate(1.55) brightness(.52);
+    transform:scale(1.28);
+    opacity:.70;
+    transition:opacity 700ms ease;
+  }
+  .am-bg-img[hidden]{display:none}
+  .am-bg-scrim{
+    position:absolute;
+    inset:0;
+    background:linear-gradient(180deg, rgba(8,10,14,.10) 0%, rgba(8,10,14,.20) 48%, rgba(8,10,14,.48) 100%);
+  }
+
+  .am-body{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    gap:22px;
+    padding:8px 0 10px;
+  }
+  .am-cover-stage{
+    position:relative;
+    width:min(86vw,356px);
+    max-width:100%;
+    aspect-ratio:1/1;
+    margin:0 auto;
+    border-radius:14px;
+    overflow:hidden;
+    background:rgba(255,255,255,.08);
+    box-shadow:0 24px 60px rgba(0,0,0,.48), 0 0 0 1px rgba(255,255,255,.09);
+    display:grid;
+    place-items:center;
+    transform:scale(1);
+    transition:transform 420ms cubic-bezier(.22,1,.36,1), box-shadow 420ms ease;
+  }
+  .am-cover-stage.am-paused{
+    transform:scale(.84);
+    box-shadow:0 12px 30px rgba(0,0,0,.36), 0 0 0 1px rgba(255,255,255,.07);
+  }
+  .am-cover-stage img{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    display:block;
+  }
+  .am-cover-stage img[hidden]{display:none}
+  .am-cover-fallback{
+    width:72px;
+    height:72px;
+    color:rgba(255,255,255,.42);
+    fill:none;
+    stroke:currentColor;
+    stroke-width:1.4;
+  }
+  .am-dolby-badge{
+    position:absolute;
+    top:12px;
+    left:12px;
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
+    padding:4px 9px;
+    border-radius:8px;
+    background:linear-gradient(180deg, var(--am-badge-bg1), var(--am-badge-bg2));
+    border:1px solid var(--am-badge-border);
+    color:var(--am-emblem);
+    font-size:10px;
+    font-weight:700;
+    letter-spacing:.3px;
+    -webkit-backdrop-filter:blur(10px);
+    backdrop-filter:blur(10px);
+    transition:background 520ms ease, border-color 520ms ease, color 520ms ease;
+  }
+  .am-dolby-badge[hidden]{display:none}
+  .am-dolby-badge svg{width:14px;height:9px;fill:currentColor;flex:none}
+
+  .am-meta-row{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    padding:0 2px;
+  }
+  .am-meta-copy{flex:1;min-width:0}
+  .am-title{
+    margin:0;
+    font-size:21px;
+    line-height:1.25;
+    font-weight:700;
+    letter-spacing:-.2px;
+    color:#fff;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .am-artist{
+    margin:3px 0 0;
+    font-size:16px;
+    line-height:1.25;
+    font-weight:400;
+    color:rgba(255,255,255,.68);
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .am-meta-acts{display:flex;align-items:center;gap:10px;flex:none}
+  .am-circle-btn{
+    width:32px;
+    height:32px;
+    padding:0;
+    border:0;
+    border-radius:50%;
+    background:rgba(255,255,255,.16);
+    color:#fff;
+    display:grid;
+    place-items:center;
+    cursor:pointer;
+    -webkit-backdrop-filter:blur(12px);
+    backdrop-filter:blur(12px);
+    transition:transform 140ms ease, background 180ms ease, color 180ms ease;
+  }
+  .am-circle-btn:active{transform:scale(.9)}
+  .am-circle-btn svg{width:16px;height:16px;fill:currentColor}
+  .am-circle-btn.on{background:#fff;color:#111}
+
+  .am-progress-wrap{padding:0 2px}
+  .am-seek{
+    position:relative;
+    height:24px;
+    display:flex;
+    align-items:center;
+    cursor:pointer;
+    touch-action:none;
+    outline:none;
+  }
+  .am-seek-rail{
+    position:relative;
+    width:100%;
+    height:6px;
+    border-radius:999px;
+    background:rgba(255,255,255,.22);
+    overflow:hidden;
+  }
+  .am-seek-fill{
+    position:absolute;
+    left:0;
+    top:0;
+    bottom:0;
+    width:0%;
+    border-radius:999px;
+    background:rgba(255,255,255,.92);
+  }
+  .am-seek-knob{
+    position:absolute;
+    left:0%;
+    top:50%;
+    width:10px;
+    height:10px;
+    border-radius:50%;
+    background:#fff;
+    transform:translate(-50%,-50%);
+    box-shadow:0 1px 6px rgba(0,0,0,.35);
+    opacity:.9;
+    transition:transform 140ms ease;
+  }
+  .am-seek:active .am-seek-knob{transform:translate(-50%,-50%) scale(1.35)}
+  .am-times-row{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:8px;
+    margin-top:4px;
+    font-size:11px;
+    font-variant-numeric:tabular-nums;
+    color:rgba(255,255,255,.62);
+  }
+  .am-times-row span{flex:none}
+  .am-spec-pill{
+    flex:0 1 auto;
+    min-width:0;
+    max-width:66%;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:5px;
+    padding:3px 9px;
+    border-radius:6px;
+    background:rgba(255,255,255,.14);
+    color:rgba(255,255,255,.88);
+    font-size:10.5px;
+    font-weight:600;
+    letter-spacing:.15px;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    -webkit-backdrop-filter:blur(10px);
+    backdrop-filter:blur(10px);
+  }
+  .am-spec-pill[hidden]{display:none}
+  .am-spec-pill svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;flex:none;opacity:.9}
+  .am-spec-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .am-transport{
+    display:flex;
+    align-items:center;
+    justify-content:space-evenly;
+    padding:6px 0 4px;
+  }
+  .am-tbtn{
+    width:62px;
+    height:62px;
+    padding:0;
+    border:0;
+    border-radius:50%;
+    background:transparent;
+    color:#fff;
+    display:grid;
+    place-items:center;
+    cursor:pointer;
+    transition:transform 140ms ease, background 160ms ease;
+  }
+  .am-tbtn:active{transform:scale(.88);background:rgba(255,255,255,.12)}
+  .am-tbtn svg{width:38px;height:38px;fill:currentColor}
+  .am-tbtn.main{width:72px;height:72px}
+  .am-tbtn.main svg{width:46px;height:46px}
+
+  .am-bottom-bar{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:4px 20px 6px;
+  }
+  .am-util-btn{
+    width:44px;
+    height:44px;
+    padding:0;
+    border:0;
+    border-radius:12px;
+    background:transparent;
+    color:rgba(255,255,255,.68);
+    display:grid;
+    place-items:center;
+    cursor:pointer;
+    transition:background 180ms ease, color 180ms ease, transform 140ms ease;
+  }
+  .am-util-btn:active{transform:scale(.92)}
+  .am-util-btn.on{background:rgba(255,255,255,.20);color:#fff}
+  .am-util-btn svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+  /* In-place synced lyrics view inside Apple Music page */
+  .am-lyrics-panel{
+    flex:1;
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+    max-height:calc(100dvh - 175px);
+  }
+  .am-lyrics-panel[hidden]{display:none!important}
+  .am-mini-head{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    padding-top:4px;
+  }
+  .am-mini-cover{
+    width:48px;
+    height:48px;
+    border-radius:9px;
+    object-fit:cover;
+    flex:none;
+    background:rgba(255,255,255,.12);
+    box-shadow:0 6px 16px rgba(0,0,0,.35);
+  }
+  .am-mini-copy{flex:1;min-width:0}
+  .am-mini-copy b{display:block;font-size:15px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .am-mini-copy small{display:block;margin-top:2px;font-size:13px;color:rgba(255,255,255,.68);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .am-lyrics-scroll{
+    flex:1;
+    min-height:220px;
+    overflow-y:auto;
+    -webkit-overflow-scrolling:touch;
+    padding:36px 2px 120px;
+    mask-image:linear-gradient(180deg, transparent 0%, #000 10%, #000 84%, transparent 100%);
+    -webkit-mask-image:linear-gradient(180deg, transparent 0%, #000 10%, #000 84%, transparent 100%);
+  }
+  .am-lyric-line{
+    display:block;
+    width:100%;
+    text-align:left;
+    background:none;
+    border:0;
+    padding:10px 0;
+    color:rgba(255,255,255,.38);
+    font-size:21px;
+    line-height:1.35;
+    font-weight:700;
+    letter-spacing:-.2px;
+    cursor:pointer;
+    transform-origin:left center;
+    transform:scale(.95);
+    transition:color 320ms ease, transform 360ms cubic-bezier(.22,1,.36,1), opacity 320ms ease;
+  }
+  .am-lyric-line.active{
+    color:#fff;
+    transform:scale(1);
+  }
+  .am-lyric-line small{
+    display:block;
+    margin-top:4px;
+    font-size:13px;
+    line-height:1.35;
+    font-weight:500;
+    color:rgba(255,255,255,.52);
+  }
+  .am-lyric-line.active small{color:rgba(255,255,255,.82)}
+  .am-lyric-empty{color:rgba(255,255,255,.58);font-size:15px;padding:48px 0;text-align:center}
+  .am-idle{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:14px;
+    text-align:center;
+    color:rgba(255,255,255,.68);
+    font-size:14px;
+  }
+  .am-idle[hidden]{display:none!important}
 </style>
 </head>
 <body data-theme="gold">
@@ -483,9 +907,17 @@
     <p class="operation-result" id="connection-help" hidden>暂时无法连接电视，正在重试。请保持同一网络和电视应用前台；会话结束或过期后需重新扫码。</p>
     <section class="panel" id="panel-play" role="tabpanel" aria-labelledby="tab-play">
       <section class="card" id="now-card" hidden>
-        <p class="eyebrow"><span class="eq" id="eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="eyebrow">正在播放</span></p>
-        <h2 id="title"></h2>
-        <p class="artist" id="artist"></p>
+        <div class="now-head">
+          <button type="button" class="play-cover-wrap" id="play-cover-wrap" aria-label="打开全屏唱片视图">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/></svg>
+            <img id="play-cover" alt="" hidden>
+          </button>
+          <div class="now-head-copy">
+            <p class="eyebrow"><span class="eq" id="eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="eyebrow">正在播放</span></p>
+            <h2 id="title"></h2>
+            <p class="artist" id="artist"></p>
+          </div>
+        </div>
         <div class="tags" id="tags"></div>
         <div id="progress" hidden>
           <div class="bar" id="seek" role="slider" aria-label="播放进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" tabindex="0">
@@ -562,6 +994,98 @@
         <div class="party-queue-list" id="party-queue-list"></div>
       </section>
       <button id="player-btn" class="btn ghost" type="button">打开电视播放器</button>
+    </section>
+
+    <!-- 唱片（Apple Music 风格动态背景播放页） -->
+    <section class="panel" id="panel-apple" role="tabpanel" aria-labelledby="tab-apple" hidden>
+      <div class="am-bg" aria-hidden="true">
+        <div class="am-bg-mesh"></div>
+        <img class="am-bg-img" id="am-bg-img" alt="" hidden>
+        <div class="am-bg-scrim"></div>
+      </div>
+
+      <div class="am-idle" id="am-idle" hidden>
+        <svg class="am-cover-fallback" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l10-2v11"/><circle cx="6.5" cy="17" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></svg>
+        <p>电视上还没有正在播放的歌曲</p>
+      </div>
+
+      <div class="am-body" id="am-body">
+        <div class="am-cover-stage" id="am-cover-stage">
+          <svg class="am-cover-fallback" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/></svg>
+          <img id="am-cover" alt="" hidden>
+          <span class="am-dolby-badge" id="am-dolby-badge" hidden>
+            <svg viewBox="0 0 18 11" aria-hidden="true"><path d="M0 0h4.2a5.5 5.5 0 0 1 0 11H0V0Zm18 0h-4.2a5.5 5.5 0 0 0 0 11H18V0Z"/></svg>
+            <span id="am-dolby-text">Dolby Atmos</span>
+          </span>
+        </div>
+
+        <div class="am-meta-row">
+          <div class="am-meta-copy">
+            <h2 class="am-title" id="am-title">未在播放</h2>
+            <p class="am-artist" id="am-artist"></p>
+          </div>
+          <div class="am-meta-acts">
+            <button type="button" class="am-circle-btn" id="am-fav" aria-label="收藏当前歌曲">
+              <svg viewBox="0 0 24 24"><path d="M12 2.9l2.74 5.55 6.13.89-4.44 4.33 1.05 6.11L12 16.9l-5.48 2.88 1.05-6.11-4.44-4.33 6.13-.89Z"/></svg>
+            </button>
+            <button type="button" class="am-circle-btn" id="am-more" aria-label="更多操作">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="18.5" r="1.9"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="am-lyrics-panel" id="am-lyrics-panel" hidden>
+        <div class="am-mini-head">
+          <img class="am-mini-cover" id="am-mini-cover" alt="" hidden>
+          <div class="am-mini-copy">
+            <b id="am-mini-title">未在播放</b>
+            <small id="am-mini-artist"></small>
+          </div>
+          <button type="button" class="am-circle-btn" id="am-mini-fav" aria-label="收藏当前歌曲">
+            <svg viewBox="0 0 24 24"><path d="M12 2.9l2.74 5.55 6.13.89-4.44 4.33 1.05 6.11L12 16.9l-5.48 2.88 1.05-6.11-4.44-4.33 6.13-.89Z"/></svg>
+          </button>
+        </div>
+        <div class="am-lyrics-scroll" id="am-lyrics-scroll">
+          <p class="am-lyric-empty">正在读取歌词…</p>
+        </div>
+      </div>
+
+      <div class="am-controls" id="am-controls">
+        <div class="am-progress-wrap" id="am-progress">
+          <div class="am-seek" id="am-seek" role="slider" aria-label="播放进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" tabindex="0">
+            <span class="am-seek-rail"><span class="am-seek-fill" id="am-fill"></span></span>
+            <span class="am-seek-knob" id="am-knob"></span>
+          </div>
+          <div class="am-times-row">
+            <span id="am-pos">0:00</span>
+            <span class="am-spec-pill" id="am-spec-pill" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c2.5-5 5-5 7.5 0s5 5 7.5 0 2.5-2.5 3-1"/></svg>
+              <span class="am-spec-text" id="am-spec-text"></span>
+            </span>
+            <span id="am-rem">-0:00</span>
+          </div>
+        </div>
+        <div class="am-transport">
+          <button type="button" class="am-tbtn" id="am-prev" aria-label="上一曲">
+            <svg viewBox="0 0 24 24"><path d="M11.6 12L21 5.6v12.8L11.6 12ZM3 12l9.4-6.4v12.8L3 12Z"/></svg>
+          </button>
+          <button type="button" class="am-tbtn main" id="am-play" aria-label="播放或暂停">
+            <svg viewBox="0 0 24 24"><path d="M6.5 4.5h4.2v15H6.5zM13.3 4.5h4.2v15h-4.2z"/></svg>
+          </button>
+          <button type="button" class="am-tbtn" id="am-next" aria-label="下一曲">
+            <svg viewBox="0 0 24 24"><path d="M12.4 12L3 5.6v12.8L12.4 12ZM21 12l-9.4-6.4v12.8L21 12Z"/></svg>
+          </button>
+        </div>
+        <div class="am-bottom-bar">
+          <button type="button" class="am-util-btn" id="am-lyrics-btn" aria-label="歌词" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path d="M5 4h14a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 19 18H9.5l-4.5 3v-3H5A2.5 2.5 0 0 1 2.5 15.5v-9A2.5 2.5 0 0 1 5 4Z"/><path d="M9 9.5h.01M15 9.5h.01M8.5 12.5c0-.8.4-1.5 1-2M14.5 12.5c0-.8.4-1.5 1-2"/></svg>
+          </button>
+          <button type="button" class="am-util-btn" id="am-queue-btn" aria-label="播放列表">
+            <svg viewBox="0 0 24 24"><circle cx="4.5" cy="7" r="1.2" fill="currentColor" stroke="none"/><path d="M8.5 7H20"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><path d="M8.5 12H20"/><circle cx="4.5" cy="17" r="1.2" fill="currentColor" stroke="none"/><path d="M8.5 17H20"/></svg>
+          </button>
+        </div>
+      </div>
     </section>
 
     <!-- 搜索 -->
@@ -796,12 +1320,6 @@
 
       <section class="card">
         <p class="eyebrow">问题与建议</p>
-        <div class="feedback-links">
-          <a class="primary" id="feedback-mail" href="mailto:tv-music-support@240524.xyz?subject=PrismAura%20TV%20%E4%BD%BF%E7%94%A8%E5%8F%8D%E9%A6%88&amp;body=%E6%88%91%E9%81%87%E5%88%B0%E7%9A%84%E9%97%AE%E9%A2%98%E6%88%96%E5%BB%BA%E8%AE%AE%EF%BC%9A%0D%0A%0D%0A%E7%94%B5%E8%A7%86%E5%9E%8B%E5%8F%B7%EF%BC%9A%0D%0A%E5%BA%94%E7%94%A8%E7%89%88%E6%9C%AC%EF%BC%9A%0D%0A%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4%EF%BC%88%E5%A6%82%E9%80%82%E7%94%A8%EF%BC%89%EF%BC%9A">写邮件反馈</a>
-          <button type="button" id="copy-email">复制邮箱</button>
-          <button type="button" id="copy-feedback-template">复制反馈模板</button>
-        </div>
-        <p class="meta" id="feedback-mail-hint">邮箱：tv-music-support@240524.xyz</p>
         <a style="color:inherit;font-size:13px" href="https://github.com/xieqiong111/aura-music/issues" target="_blank" rel="noopener noreferrer">在 GitHub 提交问题或建议 ↗</a>
       </section>
 
@@ -813,6 +1331,10 @@
     <button class="tab on" id="tab-play" role="tab" aria-controls="panel-play" tabindex="0" type="button" data-tab="play" aria-selected="true">
       <svg viewBox="0 0 24 24"><path d="M9 17V6l10-2v11"/><circle cx="6.5" cy="17" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></svg>
       <span id="tab-play-label">播放</span>
+    </button>
+    <button class="tab" id="tab-apple" role="tab" aria-controls="panel-apple" tabindex="-1" type="button" data-tab="apple" aria-selected="false">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M6.5 12a5.5 5.5 0 0 1 5.5-5.5"/></svg>
+      <span>唱片</span>
     </button>
     <button class="tab" id="tab-search" role="tab" aria-controls="panel-search" tabindex="-1" type="button" data-tab="search" aria-selected="false">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
@@ -863,8 +1385,24 @@
   "use strict";
   var base = {{base}};
   var preview = base.charAt(0) === "#";
-  var sample = {songKey:"demo-track",partyMode:false,playbackPhase:"Ready",playbackMessage:"",advancing:true,seekable:true,hideHeading:true,lyricLrclib:false,lyricKugou:false,lyricNetease:false,hasMv:true,mvActive:false,mvTitle:"",mvArtist:"",mvQuality:"",mvLoop:false,mvSpeed:1,mvFill:false,mvCanPrev:false,mvCanNext:false,mvStatus:"",title:"客厅练习曲",artist:"示例演奏者",source:"自有音频",playing:true,position:72000,duration:269000,
-    quality:"high",preferredQuality:"high",qualityLabel:"高品",theme:"gold",mode:"sequential",miniLyrics:false,queueSize:12,queueIndex:3,favorite:true,
+  var sampleCover = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0%" stop-color="#19667a"/><stop offset="52%" stop-color="#288996"/><stop offset="100%" stop-color="#102532"/>' +
+    '</linearGradient><radialGradient id="s" cx="30%" cy="24%" r="55%">' +
+    '<stop offset="0%" stop-color="#8be9e4" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b2029" stop-opacity="0"/>' +
+    '</radialGradient></defs>' +
+    '<rect width="400" height="400" fill="url(#g)"/>' +
+    '<rect width="400" height="400" fill="url(#s)"/>' +
+    '<circle cx="120" cy="100" r="3" fill="#fff" opacity=".8"/><circle cx="290" cy="80" r="2.2" fill="#fff" opacity=".7"/>' +
+    '<circle cx="215" cy="145" r="2.5" fill="#fff" opacity=".85"/><circle cx="335" cy="185" r="1.8" fill="#fff" opacity=".6"/>' +
+    '<path d="M0 320 Q120 260 220 305 T400 280 L400 400 L0 400 Z" fill="#0d1b24" opacity=".82"/>' +
+    '<text x="28" y="136" fill="#eefcff" font-family="sans-serif" font-size="24" font-weight="600" opacity=".9">Aura Night</text>' +
+    '</svg>'
+  );
+  var sample = {songKey:"demo-track",hasCover:true,previewCover:sampleCover,album:"午后录音",partyMode:false,playbackPhase:"Ready",playbackMessage:"",advancing:true,seekable:true,hideHeading:true,lyricLrclib:false,lyricKugou:false,lyricNetease:false,hasMv:true,mvActive:false,mvTitle:"",mvArtist:"",mvQuality:"",mvLoop:false,mvSpeed:1,mvFill:false,mvCanPrev:false,mvCanNext:false,mvStatus:"",title:"Shiranai Monogatari",artist:"supercell",source:"飞牛音乐",playing:true,position:72000,duration:341000,
+    streamSpec:"768 kbps · 5.1 声道 · 源码直通",audioPrimary:"Dolby Atmos",dolbyBadge:"Dolby Atmos",streamBadges:["Dolby Atmos","768 kbps","5.1 声道","源码直通"],
+    quality:"high",preferredQuality:"high",qualityLabel:"无损",theme:"gold",mode:"sequential",miniLyrics:false,queueSize:12,queueIndex:3,favorite:true,
     radioActive:false,personalRadarActive:false,personalRadarSource:"",personalRadarLoading:false,autoSourceFallback:false,reduceMotion:false,oledPixelShift:true,playerIdleEnabled:false,playerIdleMinutes:5,playerIdleAction:"gallery",lyricFontLevel:"标准",subLyrics:true,pluginWorkerLimit:0,homeShelves:[],
     status:"正在播放：客厅练习曲",page:"home",playerOpen:false,online:true,
     searchType:"music",searchTypeOptions:[{id:"music",label:"歌曲"},{id:"artist",label:"歌手"},{id:"album",label:"专辑"},{id:"sheet",label:"歌单"}],
@@ -885,7 +1423,7 @@
   var qualityLabels = {low:"流畅", standard:"标准", high:"高品质", super:"无损优先", flac:"无损 FLAC",
     flac24bit:"24-bit 无损", hires:"Hi-Res 高解析", dolby:"Dolby 杜比", atmos:"Atmos 全景声", atmos_plus:"Atmos+ 增强档", master:"母带（音源档位）",
     "64k":"64 kbps", "128k":"128 kbps", "192k":"192 kbps", "320k":"320 kbps", mgg:"OGG 音质"};
-  var tabNames = ["play", "search", "cloud", "sources", "settings"];
+  var tabNames = ["play", "apple", "search", "cloud", "sources", "settings"];
   var state = null, tab = "play", booted = false, tabChosen = false;
   var dragging = false, polling = false, openConfig = null, sourcesSignature = "";
   var cloudReadyAvailable = false, cloudSourceId = "", cloudSignature = "", cloudPlaylists = {}, cloudReqSeq = 0;
@@ -970,6 +1508,8 @@
     for (var i = 0; i < nodes.length; i++) nodes[i].classList.toggle("on", nodes[i].getAttribute("data-value") === value);
   }
 
+  var coverKeyLoaded = "", coverUrlLoaded = "", amLyricsOpen = false, amLyricsKey = "", amLyricsData = [], amLyricsActiveIdx = -1;
+  var showTabBase = null;
   function showTab(name){
     if (tabNames.indexOf(name) < 0) name = "play";
     if (name === "cloud" && (!cloudReadyAvailable || (state && state.partyMode))){
@@ -979,6 +1519,7 @@
     var changed = name !== tab;
     if (changed) tabScroll[tab] = main.scrollTop;
     tab = name;
+    document.body.setAttribute("data-tab", name);
     for (var i = 0; i < tabNames.length; i++) {
       var on = tabNames[i] === name;
       $("panel-" + tabNames[i]).hidden = !on;
@@ -986,7 +1527,8 @@
       $("tab-" + tabNames[i]).setAttribute("aria-selected", on ? "true" : "false");
       $("tab-" + tabNames[i]).tabIndex = on ? 0 : -1;
     }
-    if (changed) main.scrollTop = tabScroll[name] || 0;
+    if (changed) main.scrollTop = name === "apple" ? 0 : (tabScroll[name] || 0);
+    if (name === "apple" && amLyricsOpen && state && state.songKey) fetchAmLyrics(state.songKey);
     startProgress();
     if (name === "cloud") ensureCloudPlaylistsLoaded(false);
     if (tabChosen) { try { sessionStorage.setItem("prism-tab", name); } catch (e) {} }
@@ -1258,6 +1800,7 @@
       $("mv-text").textContent = inMv ? "退出MV" : "MV";
       $("mv").setAttribute("aria-label", inMv ? "退出 MV" : "观看 MV");
     }
+    renderCoverAndApple(s, hasQueue);
     renderSources(s.sources);
     renderCloud(s, readyCloudSources);
     applySourcesFold();
@@ -2925,11 +3468,243 @@
     var elapsed = state.advancing && disconnects === 0 ? Math.min(2500, Math.max(0, now - progressSnapshotAt)) * rate : 0;
     return Math.max(0, Math.min(state.duration || 0, (state.position || 0) + elapsed));
   }
+  function clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+  function rgbToHsl(r, g, b){
+    r /= 255; g /= 255; b /= 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), h = 0, s = 0, l = (max + min) / 2;
+    if (max !== min){
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    return [h, s, l];
+  }
+  function hslCss(h, s, l, a){
+    var hue = Math.round(((h % 1) + 1) % 1 * 360);
+    var sat = Math.round(clamp(s, 0, 1) * 100);
+    var lit = Math.round(clamp(l, 0, 1) * 100);
+    return a != null ? "hsla(" + hue + "," + sat + "%," + lit + "%," + a + ")" : "hsl(" + hue + "," + sat + "%," + lit + "%)";
+  }
+  function extractCoverPalette(img){
+    try {
+      var size = 24;
+      var canvas = document.createElement("canvas");
+      canvas.width = size; canvas.height = size;
+      var ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, size, size);
+      var data = ctx.getImageData(0, 0, size, size).data;
+      var quadrants = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+      for (var y = 0; y < size; y++){
+        for (var x = 0; x < size; x++){
+          var idx = (y * size + x) * 4;
+          var q = (y < size / 2 ? 0 : 2) + (x < size / 2 ? 0 : 1);
+          quadrants[q][0] += data[idx];
+          quadrants[q][1] += data[idx + 1];
+          quadrants[q][2] += data[idx + 2];
+          quadrants[q][3] += 1;
+        }
+      }
+      var palette = quadrants.map(function(sum){
+        var n = sum[3] || 1;
+        return rgbToHsl(sum[0] / n, sum[1] / n, sum[2] / n);
+      });
+      var root = document.documentElement.style;
+      var c1 = palette[0], c2 = palette[2], c3 = palette[3], c4 = palette[1];
+      root.setProperty("--am-c1", hslCss(c1[0], Math.max(0.28, Math.min(0.72, c1[1] * 1.25)), clamp(c1[2], 0.22, 0.42)));
+      root.setProperty("--am-c2", hslCss(c2[0], Math.max(0.24, Math.min(0.65, c2[1] * 1.15)), clamp(c2[2], 0.14, 0.30)));
+      root.setProperty("--am-c3", hslCss(c3[0], Math.max(0.22, Math.min(0.60, c3[1] * 1.1)), clamp(c3[2], 0.11, 0.24)));
+      root.setProperty("--am-c4", hslCss(c4[0], Math.max(0.26, Math.min(0.70, c4[1] * 1.22)), clamp(c4[2], 0.20, 0.38)));
+      // Cover-adaptive Dolby badge tint matching the TV player
+      var avgH = c1[0];
+      var avgS = clamp(Math.max(c1[1], c4[1]) * 1.1, 0.18, 0.72);
+      root.setProperty("--am-emblem", hslCss(avgH, avgS * 0.45, 0.90));
+      root.setProperty("--am-badge-bg1", hslCss(avgH, avgS * 0.65, 0.18, 0.84));
+      root.setProperty("--am-badge-bg2", hslCss(c3[0], avgS * 0.55, 0.10, 0.78));
+      root.setProperty("--am-badge-border", hslCss(avgH, avgS * 0.6, 0.78, 0.54));
+    } catch (e) {}
+  }
+  function updateCoverImages(url){
+    var playImg = $("play-cover"), amImg = $("am-cover"), bgImg = $("am-bg-img"), miniImg = $("am-mini-cover");
+    if (!url){
+      [playImg, amImg, bgImg, miniImg].forEach(function(el){ if (el){ el.hidden = true; el.removeAttribute("src"); } });
+      return;
+    }
+    if (coverUrlLoaded === url) return;
+    coverUrlLoaded = url;
+    var loader = new Image();
+    loader.onload = function(){
+      if (coverUrlLoaded !== url) return;
+      [playImg, amImg, bgImg, miniImg].forEach(function(el){
+        if (el){ el.src = url; el.hidden = false; }
+      });
+      extractCoverPalette(loader);
+    };
+    loader.onerror = function(){
+      if (coverUrlLoaded !== url) return;
+      [playImg, amImg, bgImg, miniImg].forEach(function(el){ if (el){ el.hidden = true; el.removeAttribute("src"); } });
+    };
+    loader.src = url;
+  }
+  function renderCoverAndApple(s, hasQueue){
+    var inMv = !!s.mvActive;
+    var songKey = s.songKey || "";
+    var coverUrl = "";
+    if (preview && s.previewCover) coverUrl = s.previewCover;
+    else if (s.hasCover && songKey) coverUrl = base + "/cover?k=" + encodeURIComponent(songKey);
+    if (songKey !== coverKeyLoaded || (!coverUrl && coverUrlLoaded)){
+      coverKeyLoaded = songKey;
+      updateCoverImages(coverUrl);
+      if (amLyricsOpen && songKey) fetchAmLyrics(songKey);
+    }
+
+    $("am-idle").hidden = hasQueue;
+    $("am-controls").hidden = !hasQueue;
+    if (!hasQueue){
+      $("am-body").hidden = true;
+      $("am-lyrics-panel").hidden = true;
+      return;
+    }
+    $("am-body").hidden = amLyricsOpen;
+    $("am-lyrics-panel").hidden = !amLyricsOpen;
+    $("am-cover-stage").classList.toggle("am-paused", !s.playing);
+
+    var title = (inMv && s.mvTitle ? s.mvTitle : s.title) || "未在播放";
+    var artist = inMv ? (s.mvArtist || "") : (s.artist || "");
+    $("am-title").textContent = title;
+    $("am-artist").textContent = artist;
+    $("am-mini-title").textContent = title;
+    $("am-mini-artist").textContent = artist;
+
+    var dolby = !inMv && s.dolbyBadge ? String(s.dolbyBadge) : "";
+    $("am-dolby-badge").hidden = !dolby;
+    if (dolby) $("am-dolby-text").textContent = dolby;
+
+    // Replace Apple Music's "无损" pill with the TV player's own stream metadata line
+    var spec = "";
+    if (inMv){
+      spec = [s.mvQuality, s.mvSpeed && s.mvSpeed !== 1 ? s.mvSpeed + "x" : "", s.mvLoop ? "单曲循环" : ""].filter(Boolean).join(" · ");
+    } else if (s.streamSpec){
+      spec = s.streamSpec;
+    } else if (Array.isArray(s.streamBadges) && s.streamBadges.length){
+      spec = s.streamBadges.join(" · ");
+    } else {
+      spec = s.audioPrimary || s.qualityLabel || "";
+    }
+    $("am-spec-pill").hidden = !spec;
+    $("am-spec-text").textContent = spec;
+
+    ["am-fav", "am-mini-fav"].forEach(function(id){
+      $(id).classList.toggle("on", !!s.favorite);
+      $(id).setAttribute("aria-pressed", String(!!s.favorite));
+    });
+    var nextPlayState = s.playing ? "pause" : "play";
+    if ($("am-play").getAttribute("data-state") !== nextPlayState){
+      $("am-play").innerHTML = s.playing
+        ? '<svg viewBox="0 0 24 24"><path d="M6.5 4.5h4.2v15H6.5zM13.3 4.5h4.2v15h-4.2z"/></svg>'
+        : '<svg viewBox="0 0 24 24"><path d="M7 4.2v15.6L19.8 12 7 4.2Z"/></svg>';
+      $("am-play").setAttribute("data-state", nextPlayState);
+    }
+    $("am-play").setAttribute("aria-label", s.playing ? "暂停" : "播放");
+    $("am-lyrics-btn").classList.toggle("on", amLyricsOpen);
+    $("am-lyrics-btn").setAttribute("aria-pressed", String(amLyricsOpen));
+  }
+  function fetchAmLyrics(songKey){
+    if (!songKey) return;
+    if (preview){
+      amLyricsKey = songKey;
+      amLyricsData = [
+        {t:0,l:"あれがデネブ、アルタイル、ベガ",s:"那就是天津四、牛郎星、织女星"},
+        {t:20000,l:"君は指さす夏の大三角",s:"你指向那夏季大三角"},
+        {t:45000,l:"覚えて空を見る",s:"我记在心里仰望星空"},
+        {t:70000,l:"やっと見つけた織姫様",s:"终于找到了织女小姐"},
+        {t:95000,l:"だけどどこだろう彦星様",s:"可是牛郎先生在哪里呢"},
+        {t:120000,l:"これじゃひとりぼっち",s:"这样的话就孤单一人了"}
+      ];
+      renderAmLyricsList();
+      return;
+    }
+    if (amLyricsKey === songKey && amLyricsData.length) return;
+    amLyricsKey = songKey;
+    amLyricsActiveIdx = -1;
+    $("am-lyrics-scroll").innerHTML = '<p class="am-lyric-empty">正在读取歌词…</p>';
+    fetchJson("/lyrics?k=" + encodeURIComponent(songKey), {}, 8000).then(function(res){
+      if (amLyricsKey !== songKey) return;
+      amLyricsData = Array.isArray(res && res.lines) ? res.lines : [];
+      renderAmLyricsList();
+    }).catch(function(){
+      if (amLyricsKey !== songKey) return;
+      amLyricsData = [];
+      $("am-lyrics-scroll").innerHTML = '<p class="am-lyric-empty">暂无歌词</p>';
+    });
+  }
+  function renderAmLyricsList(){
+    var box = $("am-lyrics-scroll");
+    if (!amLyricsData.length){
+      box.innerHTML = '<p class="am-lyric-empty">暂无歌词</p>';
+      return;
+    }
+    box.innerHTML = amLyricsData.map(function(line, i){
+      var sub = line.s ? '<small>' + esc(line.s) + '</small>' : '';
+      return '<button type="button" class="am-lyric-line" data-lyric-ms="' + Number(line.t || 0) + '" data-lyric-idx="' + i + '">' + esc(line.l || "…") + sub + '</button>';
+    }).join("");
+    amLyricsActiveIdx = -1;
+    if (state) updateAmActiveLyric(displayedPosition(performance.now()));
+  }
+  function updateAmActiveLyric(posMs){
+    if (!amLyricsOpen || !amLyricsData.length) return;
+    var active = 0;
+    for (var i = 0; i < amLyricsData.length; i++){
+      if ((Number(amLyricsData[i].t) || 0) <= posMs + 180) active = i;
+      else break;
+    }
+    if (active === amLyricsActiveIdx) return;
+    amLyricsActiveIdx = active;
+    var nodes = $("am-lyrics-scroll").querySelectorAll(".am-lyric-line");
+    for (var j = 0; j < nodes.length; j++){
+      nodes[j].classList.toggle("active", j === active);
+    }
+    var cur = nodes[active];
+    if (cur) cur.scrollIntoView({block:"center", behavior: state && state.reduceMotion ? "auto" : "smooth"});
+  }
+  function showAmMore(){
+    if (!state) return;
+    var spec = state.streamSpec || (state.streamBadges && state.streamBadges.join(" · ")) || state.streamFormat || "";
+    var html = "";
+    if (spec) html += '<p class="meta" style="margin-bottom:8px">输出规格：' + esc(spec) + '</p>';
+    html += '<button class="sheet-option" data-am-act="quality"><span>音源档位</span><small>' + esc(state.qualityLabel || qualityName(state.quality || "standard")) + '</small></button>';
+    html += '<button class="sheet-option" data-am-act="mode"><span>播放模式</span><small>' + esc(modeShort[state.mode] || "顺序") + '</small></button>';
+    html += '<button class="sheet-option" data-am-act="player"><span>' + (state.playerOpen ? "关闭电视播放器" : "打开电视播放器") + '</span></button>';
+    openSheet((state.title || "更多操作"), html, "amMore");
+  }
+
+  $("play-cover-wrap").addEventListener("click", function(){ tabChosen = true; showTab("apple"); });
+  $("am-prev").addEventListener("click", function(){ sendControl("prev", "prev"); });
+  $("am-play").addEventListener("click", function(){ sendControl("play", "playPause"); });
+  $("am-next").addEventListener("click", function(){ sendControl("next", "next"); });
+  $("am-fav").addEventListener("click", function(){ sendControl("fav", "favorite"); });
+  $("am-mini-fav").addEventListener("click", function(){ sendControl("fav", "favorite"); });
+  $("am-more").addEventListener("click", showAmMore);
+  $("am-queue-btn").addEventListener("click", showQueue);
+  $("am-lyrics-btn").addEventListener("click", function(){
+    amLyricsOpen = !amLyricsOpen;
+    if (amLyricsOpen && state && state.songKey) fetchAmLyrics(state.songKey);
+    if (state) renderCoverAndApple(state, (state.queueSize || 0) > 0 || !!state.mvActive);
+  });
+  $("am-lyrics-scroll").addEventListener("click", function(event){
+    var btn = event.target.closest("[data-lyric-ms]");
+    if (!btn) return;
+    seekTo(Number(btn.getAttribute("data-lyric-ms")) || 0);
+  });
+
   function paintProgress(){
     progressFrame = 0;
     if (!state || !state.duration || (!state.queueSize && !state.mvActive)) return;
     var position = displayedPosition(performance.now());
-    setProgress(position / state.duration);
+    var ratio = Math.max(0, Math.min(1, position / state.duration));
+    setProgress(ratio);
     if ($("pos").textContent !== clock(position)) $("pos").textContent = clock(position);
     $("dur").textContent = clock(state.duration);
     var seconds = String(Math.round(position / 1000));
@@ -2938,13 +3713,22 @@
       $("seek").setAttribute("aria-valuemax", Math.round(state.duration / 1000));
       $("seek").setAttribute("aria-valuetext", clock(position) + " / " + clock(state.duration));
     }
-    if (tab === "play" && !document.hidden && state.advancing && !dragging && !pendingSeek && disconnects === 0 &&
+    // Mirror progress onto Apple Music page
+    var pct = (ratio * 100).toFixed(3) + "%";
+    $("am-fill").style.width = pct;
+    $("am-knob").style.left = pct;
+    if ($("am-pos").textContent !== clock(position)) $("am-pos").textContent = clock(position);
+    var rem = Math.max(0, state.duration - position);
+    var remText = "-" + clock(rem);
+    if ($("am-rem").textContent !== remText) $("am-rem").textContent = remText;
+    if (tab === "apple" && amLyricsOpen) updateAmActiveLyric(position);
+    if ((tab === "play" || tab === "apple") && !document.hidden && state.advancing && !dragging && !pendingSeek && disconnects === 0 &&
         performance.now() - progressSnapshotAt < 2500) progressFrame = requestAnimationFrame(paintProgress);
   }
   function startProgress(){
     if (progressFrame) cancelAnimationFrame(progressFrame);
     progressFrame = 0;
-    if (tab === "play" && !document.hidden) paintProgress();
+    if ((tab === "play" || tab === "apple") && !document.hidden) paintProgress();
   }
   function seekTo(position){
     if (!canSeek()) return;
@@ -2987,6 +3771,28 @@
     event.preventDefault();
     seekTo(target);
   });
+  function amRatioAt(event){
+    var rect = $("am-seek").getBoundingClientRect();
+    return rect.width ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : 0;
+  }
+  $("am-seek").addEventListener("pointerdown", function(event){
+    if (!canSeek()) return;
+    dragging = true;
+    dragRatio = amRatioAt(event);
+    startProgress();
+    this.setPointerCapture(event.pointerId);
+  });
+  $("am-seek").addEventListener("pointermove", function(event){
+    if (!dragging) return;
+    dragRatio = amRatioAt(event);
+    startProgress();
+  });
+  $("am-seek").addEventListener("pointerup", function(event){
+    if (!dragging) return;
+    dragging = false;
+    if (canSeek()) seekTo(amRatioAt(event) * state.duration); else startProgress();
+  });
+  $("am-seek").addEventListener("pointercancel", function(){ dragging = false; startProgress(); });
 
   document.querySelectorAll(".chips button").forEach(function(button){
     button.addEventListener("click", function(){
@@ -3025,6 +3831,16 @@
   $("sheet-close").addEventListener("click", closeSheet);
   $("sheet").addEventListener("click", function(event){ if (event.target === this) closeSheet(); });
   $("sheet-body").addEventListener("click", function(event){
+    if (sheetKind === "amMore"){
+      var amBtn = event.target.closest("[data-am-act]");
+      if (amBtn){
+        var act = amBtn.getAttribute("data-am-act");
+        if (act === "quality") showQuality();
+        else if (act === "mode") showMode();
+        else if (act === "player") { closeSheet(); sendControl("player-btn", state && state.playerOpen ? "closePlayer" : "player"); }
+        return;
+      }
+    }
     if (sheetKind === "accountFeed" && accountFeed){
       var feedBack = event.target.closest("[data-feed-back]");
       if (feedBack){
@@ -3248,32 +4064,6 @@
       input.blur();
     });
   });
-
-  var feedbackTemplate = "PrismAura TV 使用反馈\n\n我遇到的问题或建议：\n\n电视型号：\n应用版本：\n操作步骤（如适用）：";
-  function copyText(text, label){
-    function fallback(){
-      var ta = document.createElement("textarea");
-      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
-      var ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
-      ta.remove();
-      toast(ok ? label : "请手动长按上方邮箱复制");
-    }
-    if (navigator.clipboard && window.isSecureContext){
-      navigator.clipboard.writeText(text).then(function(){ toast(label); }, fallback);
-    } else fallback();
-  }
-  /* 微信/QQ/支付宝等内置浏览器对带 ?subject=&body= 的 mailto: 经常把查询串整段塞进收件人，
-     这些环境按 UA 降级为纯邮箱地址并在点击时顺手把反馈模板放进剪贴板；正常浏览器保留自动预填。 */
-  var mailLink = $("feedback-mail");
-  var isInAppBrowser = /MicroMessenger|QQ\/|AlipayClient|DingTalk|Weibo/i.test(navigator.userAgent || "");
-  if (mailLink && isInAppBrowser){
-    mailLink.setAttribute("href", "mailto:tv-music-support@240524.xyz");
-    mailLink.addEventListener("click", function(){ copyText(feedbackTemplate, "已复制反馈模板，直接粘贴即可"); });
-    $("feedback-mail-hint").textContent = "邮箱：tv-music-support@240524.xyz（内置浏览器已自动兼容，点击会同时复制模板）";
-  }
-  $("copy-email").addEventListener("click", function(){ copyText("tv-music-support@240524.xyz", "已复制反馈邮箱"); });
-  $("copy-feedback-template").addEventListener("click", function(){ copyText(feedbackTemplate, "已复制反馈模板"); });
 
   function backupName(){
     var d = new Date();

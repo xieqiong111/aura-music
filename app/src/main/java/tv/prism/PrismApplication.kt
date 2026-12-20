@@ -104,16 +104,16 @@ class PrismApplication : Application(), ImageLoaderFactory {
                 val trace = runCatching { file.readText().take(50_000) }.getOrNull() ?: return
                 showing = true
                 val reportServer = runCatching { CrashReportServer(trace) }.getOrNull()
-                val qrPayload = reportServer?.url ?: ("PrismAura v${BuildConfig.VERSION_NAME} 崩溃日志\n" +
-                    "支持邮箱: tv-music-support@240524.xyz\n\n" + trace.take(650))
+                val qrPayload = reportServer?.url ?: ("Aura Music v${BuildConfig.VERSION_NAME} 崩溃日志\n" +
+                    "Issues: https://github.com/xieqiong111/aura-music/issues\n\n" + trace.take(650))
                 val content = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(30, 16, 30, 8)
                     addView(TextView(activity).apply {
                         text = if (reportServer != null) {
-                            "上次发生异常（v${BuildConfig.VERSION_NAME} / ${BuildConfig.VERSION_CODE}）。同一 Wi-Fi 下用微信或手机相机扫码，即可在手机查看并一键复制完整堆栈日志；可发送至 tv-music-support@240524.xyz 或提交 GitHub Issue。"
+                            "上次发生异常（v${BuildConfig.VERSION_NAME} / ${BuildConfig.VERSION_CODE}）。同一 Wi-Fi 下用手机扫码，即可查看并一键复制完整堆栈日志，或提交 GitHub Issue。"
                         } else {
-                            "上次发生异常（v${BuildConfig.VERSION_NAME} / ${BuildConfig.VERSION_CODE}）。当前未连接局域网，二维码包含异常摘要；支持邮箱：tv-music-support@240524.xyz。"
+                            "上次发生异常（v${BuildConfig.VERSION_NAME} / ${BuildConfig.VERSION_CODE}）。当前未连接局域网，二维码包含异常摘要。"
                         }
                     })
                     val qr = runCatching { qrCodeBitmap(qrPayload) }.getOrNull()

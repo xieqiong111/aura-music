@@ -132,6 +132,8 @@ class PhoneInput(
     private val theme: String = "gold",
     private val allowRepeatSubmit: Boolean = false,
     private val onClientActivity: ((clientId: String, kind: String) -> Unit)? = null,
+    private val cover: ((songKey: String) -> Pair<String, ByteArray>?)? = null,
+    private val lyricsProvider: ((songKey: String) -> String)? = null,
     private val submit: (Map<String, String>) -> Unit = {},
 ) : AutoCloseable {
     init { require(fields.size <= 30) { "扫码输入最多支持 30 个字段" } }
@@ -231,7 +233,11 @@ class PhoneInput(
             require(origin == null || origin == "http://$hostHeader") { "无效来源" }
             // A stable local entry for an explicitly opened debug session. LAN clients and
             // release builds still need the random token; only GET may use this alias.
-            require(path == "/$token" || path == "/$token/state" || path == "/$token/action") { "无效地址" }
+            val isCover = path == "/$token/cover"
+            val isLyrics = path == "/$token/lyrics"
+            val isState = path == "/$token/state"
+            val isAction = path == "/$token/action"
+            require(path == "/$token" || isState || isAction || isCover || isLyrics) { "无效地址" }
             authorized = true
 
             val queryString = rawPath.substringAfter('?', "")
@@ -239,10 +245,12 @@ class PhoneInput(
                 val pair = part.split('=', limit = 2)
                 if (pair.size == 2 && pair[0] == "cid") runCatching { URLDecoder.decode(pair[1], "UTF-8") }.getOrNull() else null
             }?.takeIf { CLIENT_ID_PATTERN.matches(it) }
+            val keyParam = queryString.split('&').firstNotNullOfOrNull { part ->
+                val pair = part.split('=', limit = 2)
+                if (pair.size == 2 && pair[0] == "k") runCatching { URLDecoder.decode(pair[1], "UTF-8") }.getOrNull() else null
+            }?.take(512).orEmpty()
             val fallbackClientId = "${client.inetAddress.hostAddress.orEmpty()}|${headers["user-agent"].orEmpty().take(80)}"
             val clientId = cidParam ?: fallbackClientId
-            val isState = path == "/$token/state"
-            val isAction = path == "/$token/action"
             val length = headers["content-length"]?.toIntOrNull() ?: 0
             /* A restore upload carries a whole backup JSON (up to 4 MB raw, slightly larger after
                JSON string escaping); form inputs support up to 30 fields of 4 KiB each. */
@@ -250,6 +258,19 @@ class PhoneInput(
             require(length in 0..bodyLimit) { "请求过大" }
 
             when {
+                request[0] == "GET" && isCover -> {
+                    val result = cover?.invoke(keyParam)
+                    if (result != null) {
+                        replyBytes(client, 200, result.first, result.second, "private, max-age=300")
+                    } else {
+                        replyBytes(client, 404, "text/plain; charset=utf-8", "Not Found".toByteArray(Charsets.UTF_8))
+                    }
+                }
+                request[0] == "GET" && isLyrics -> {
+                    val json = lyricsProvider?.let { lp -> onMain { lp(keyParam) } }
+                        ?: """{"songKey":"","subLyrics":false,"lines":[]}"""
+                    reply(client, 200, "application/json; charset=utf-8", json)
+                }
                 request[0] == "GET" && isState -> {
                     onClientActivity?.let { cb -> main.post { cb(clientId, "state") } }
                     val json = snapshot?.let { snap -> onMain { snap(clientId) } } ?: error("遥控不可用")
@@ -364,14 +385,28 @@ class PhoneInput(
         .replace("{{content}}", content)
 
     private fun reply(client: Socket, code: Int, type: String, body: String) {
-        val bytes = body.toByteArray(Charsets.UTF_8)
-        val status = when (code) { 200 -> "OK"; 405 -> "Method Not Allowed"; else -> "Bad Request" }
+        replyBytes(client, code, type, body.toByteArray(Charsets.UTF_8), "no-store")
+    }
+
+    private fun replyBytes(
+        client: Socket,
+        code: Int,
+        type: String,
+        bytes: ByteArray,
+        cacheControl: String = "no-store",
+    ) {
+        val status = when (code) {
+            200 -> "OK"
+            404 -> "Not Found"
+            405 -> "Method Not Allowed"
+            else -> "Bad Request"
+        }
         val csp = if (remote)
             "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$scriptNonce'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         else
             "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$token'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         client.getOutputStream().apply {
-            write("HTTP/1.1 $code $status\r\nContent-Type: $type\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: $csp\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            write("HTTP/1.1 $code $status\r\nContent-Type: $type\r\nCache-Control: $cacheControl\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: $csp\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
             write(bytes); flush()
         }
     }
@@ -1149,6 +1184,11 @@ internal class PhoneRemoteSnapshot {
         personalRadarActive: Boolean = false,
         personalRadarSource: String = "",
         personalRadarLoading: Boolean = false,
+        hasCover: Boolean = false,
+        album: String = "",
+        streamSpec: String = "",
+        audioPrimary: String = "",
+        dolbyBadge: String = "",
     ) {
         val song = queue.getOrNull(queueIndex)
         val cursor = order.indexOf(queueIndex).coerceAtLeast(0)
@@ -1197,6 +1237,11 @@ internal class PhoneRemoteSnapshot {
             .put("quality", quality)
             .put("qualityLabel", audioQualityLabel(quality))
             .put("streamFormat", streamFormat)
+            .put("streamSpec", streamSpec)
+            .put("audioPrimary", audioPrimary)
+            .put("dolbyBadge", dolbyBadge)
+            .put("hasCover", hasCover)
+            .put("album", album)
             .put("streamBadges", JSONArray(streamBadges))
             .put("mode", mode)
             .put("radioActive", radioActive)
@@ -1454,13 +1499,12 @@ internal class CrashReportServer(private val report: String) : java.io.Closeable
   pre{margin:0;padding:14px;border-radius:12px;background:#13151a;border:1px solid #262932;color:#dcd6ca;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all;overflow:auto;max-height:62vh}
 </style></head>
 <body><div class="wrap">
-  <span class="badge">PrismAura TV · 崩溃诊断</span>
+  <span class="badge">Aura Music · 崩溃诊断</span>
   <h1>查看并复制异常堆栈</h1>
-  <p class="hint">微信内置浏览器会拦截直接跳转邮箱，请点击下方按钮一键复制堆栈后粘贴发送给开发者，或直接前往 GitHub 提交 Issue。</p>
+  <p class="hint">请点击下方按钮一键复制完整堆栈日志，然后前往 GitHub 提交 Issue 以便排查。</p>
   <div class="actions">
     <button class="btn btn-primary" id="copy-trace" type="button">一键复制完整崩溃日志</button>
-    <button class="btn btn-ghost" id="copy-mail" type="button">复制邮箱：tv-music-support@240524.xyz</button>
-    <a class="btn btn-ghost" href="https://github.com/shellvon/prismaura-tv/issues" target="_blank" rel="noopener">GitHub Issues ↗</a>
+    <a class="btn btn-ghost" href="https://github.com/xieqiong111/aura-music/issues" target="_blank" rel="noopener">GitHub Issues ↗</a>
   </div>
   <p class="msg" id="feedback"></p>
   <pre id="trace">$safeReport</pre>
@@ -1481,10 +1525,7 @@ internal class CrashReportServer(private val report: String) : java.io.Closeable
     } else fallback();
   }
   document.getElementById("copy-trace").addEventListener("click", function(){
-    copyText(document.getElementById("trace").textContent, "✓ 已复制完整崩溃堆栈，可粘贴发邮件或提 Issue");
-  });
-  document.getElementById("copy-mail").addEventListener("click", function(){
-    copyText("tv-music-support@240524.xyz", "✓ 已复制支持邮箱：tv-music-support@240524.xyz");
+    copyText(document.getElementById("trace").textContent, "✓ 已复制完整崩溃堆栈，可前往 GitHub Issues 粘贴提交");
   });
 </script></body></html>"""
             val bytes = html.toByteArray(Charsets.UTF_8)

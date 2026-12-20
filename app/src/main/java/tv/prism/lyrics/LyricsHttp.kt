@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 /* 外部歌词源的统一 HTTP 入口：共享连接池，按站点选 UA，参数由 HttpUrl 编码。 */
 internal object LyricsHttp {
     /* LRCLIB 要求可识别 UA；酷狗、网易云只认浏览器 UA。 */
-    private val APP_UA = "PrismAura/${BuildConfig.VERSION_NAME} (Android TV; https://github.com/shellvon/prismaura-tv)"
+    private val APP_UA = "AuraMusic/${BuildConfig.VERSION_NAME} (Android TV; https://github.com/xieqiong111/aura-music)"
 
     private const val WEB_UA =
         "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 " +

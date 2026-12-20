@@ -267,8 +267,8 @@ internal fun AboutSettings(
     }
     SettingsCard("版本") {
         SettingsRow(
-            "PrismAura $versionName",
-            updateState.message,
+            "Aura Music $versionName",
+            "${updateState.message} · 更新源：github.com/${tv.prism.BuildConfig.UPDATE_REPOSITORY}",
             modifier = Modifier.focusAnchor(entry).then(entryEdge).rememberFocus(bodyFocusMemory),
             onActivate = { checkAppUpdates() },
         ) {

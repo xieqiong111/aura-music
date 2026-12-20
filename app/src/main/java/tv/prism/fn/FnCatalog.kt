@@ -20,8 +20,12 @@ internal fun fnSong(server:String,row:JSONObject):Song? {
         .put("artwork",if(cover.isBlank()) "" else FnMusic.link("cover",server,cover))
         .put("fnFavorite",item.optBoolean("isFavorite"))
     for(k in listOf("trackNo","discNo","year")) if(!item.isNull(k)) data.put(k,item.get(k))
-    if(!row.isNull("playCount")) data.put("playCount",row.optInt("playCount"))
-    else if(!item.isNull("playCount")) data.put("playCount",item.optInt("playCount"))
+    val playCount = listOf("playCount", "play_count", "playTimes", "play_times", "count", "playedCount")
+        .firstNotNullOfOrNull { key ->
+            val fromRow = if (!row.isNull(key)) row.optInt(key, -1) else -1
+            if (fromRow >= 0) fromRow else if (!item.isNull(key)) item.optInt(key, -1).takeIf { it >= 0 } else null
+        }
+    if (playCount != null) data.put("playCount", playCount)
     val known=JSONObject()
     for(k in listOf("format","codec","size","sampleRate","bitDepth","channel","bitrate")) if(!spec.isNull(k)) known.put(k,spec.opt(k))
     data.put("fnSource",known)
@@ -49,18 +53,60 @@ internal fun FnMusic.browsePage(server:String,kind:FnKind,page:Int,query:String,
         FnKind.FAVORITES->tracks(read("favorite-track/list")).also { it.tracks.forEach { s->s.data.put("fnFavorite",true) } }
         FnKind.RECENT_PLAYED->tracks(read("play-history/list"))
         FnKind.MOST_PLAYED->{
-            // The observed history API has no portable ordering contract for count. Never rank only one page as a global chart.
-            val all=linkedMapOf<String,Song>();var i=1
-            while(true) {
-                val data=api(server,"play-history/list",mapOf("page" to i.toString(),"size" to "200"))
-                val rows=data.optJSONArray("list").objects()
-                rows.mapNotNull { fnSong(server,it) }.forEach { row->if(row.data.has("playCount")) all[row.data.s("fnGuid")]=row }
-                if(rows.isEmpty() || (data.has("total") && i*200>=data.optInt("total")) || (!data.has("total") && rows.size<200)) break
-                if(i++>=50) throw IOException("播放历史超过本机排序上限；请查看最近播放")
+            val songs = linkedMapOf<String, Song>()
+            val explicitCounts = HashMap<String, Int>()
+            val freqCounts = HashMap<String, Int>()
+            val firstSeenOrder = HashMap<String, Int>()
+            var seenIndex = 0
+            var pageSize = 100
+            val maxPages = 20
+            var i = 1
+            while (i <= maxPages) {
+                val data = try {
+                    api(server, "play-history/list", mapOf("page" to i.toString(), "size" to pageSize.toString()))
+                } catch (e: IOException) {
+                    if (i == 1 && pageSize == 100) {
+                        pageSize = 60
+                        continue
+                    }
+                    throw e
+                }
+                val rows = data.optJSONArray("list").objects()
+                if (rows.isEmpty()) break
+                for (row in rows) {
+                    val song = fnSong(server, row) ?: continue
+                    val guid = song.data.s("fnGuid")
+                    if (guid.isEmpty()) continue
+                    if (guid !in firstSeenOrder) firstSeenOrder[guid] = seenIndex++
+                    freqCounts[guid] = (freqCounts[guid] ?: 0) + 1
+                    val rawCount = if (song.data.has("playCount")) song.data.optInt("playCount", -1) else -1
+                    if (rawCount >= 0) {
+                        val prev = explicitCounts[guid] ?: -1
+                        if (rawCount > prev) explicitCounts[guid] = rawCount
+                    }
+                    val existing = songs[guid]
+                    if (existing == null || rawCount > existing.data.optInt("playCount", -1)) {
+                        songs[guid] = song
+                    }
+                }
+                if ((data.has("total") && i.toLong() * pageSize >= data.optLong("total")) ||
+                    (!data.has("total") && rows.size < pageSize)
+                ) break
+                i++
             }
-            if(all.isEmpty()) throw IOException("此服务器未返回可用播放次数")
-            val sorted=all.values.sortedByDescending { it.data.optInt("playCount") }
-            FnPage(tracks=sorted.drop((page-1)*SIZE).take(SIZE),hasMore=page*SIZE<sorted.size)
+            if (songs.isEmpty()) return FnPage()
+            val hasPositiveExplicit = explicitCounts.values.any { it > 0 }
+            val ranked = songs.entries.map { (guid, song) ->
+                val count = if (hasPositiveExplicit) {
+                    explicitCounts[guid] ?: freqCounts[guid] ?: 0
+                } else {
+                    freqCounts[guid] ?: 0
+                }
+                song.data.put("playCount", count)
+                Triple(song, count, firstSeenOrder[guid] ?: Int.MAX_VALUE)
+            }.sortedWith(compareByDescending<Triple<Song, Int, Int>> { it.second }.thenBy { it.third })
+                .map { it.first }
+            FnPage(tracks = ranked.drop((page - 1) * SIZE).take(SIZE), hasMore = page * SIZE < ranked.size)
         }
         FnKind.ALBUMS->groups(read("album/list"),FnKind.ALBUM_TRACKS)
         FnKind.ARTISTS->groups(read("artist/list"),FnKind.ARTIST_TRACKS)

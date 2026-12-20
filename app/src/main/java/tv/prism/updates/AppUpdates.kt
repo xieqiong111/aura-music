@@ -322,10 +322,24 @@ internal class AppUpdates(
             val tag = root.optString("tag_name")
             require(tag.length <= 64 && tag.matches(Regex("v?\\d+\\.\\d+\\.\\d+(?:\\+[0-9A-Za-z.-]+)?"))) { "版本标签需为 v主.次.修订号" }
             val assets = root.optJSONArray("assets") ?: error("Release 没有 APK 附件")
-            val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                .firstOrNull { it.optString("name") == APK_NAME && it.optString("state", "uploaded") == "uploaded" }
+            val assetList = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+                .filter { it.optString("state", "uploaded") == "uploaded" }
+            val apk = assetList.firstOrNull { it.optString("name") == APK_NAME }
+                ?: assetList.firstOrNull {
+                    val name = it.optString("name")
+                    name.startsWith("Aura-Music") && name.endsWith(".apk")
+                }
                 ?: error("Release 缺少 $APK_NAME")
-            val digest = apk.optString("digest").removePrefix("sha256:").lowercase()
+            val bodyText = root.optString("body").takeUnless { it == "null" }.orEmpty()
+            val assetDigest = apk.optString("digest").removePrefix("sha256:").lowercase()
+            val digest = if (assetDigest.matches(Regex("[0-9a-f]{64}"))) {
+                assetDigest
+            } else {
+                val assetName = Regex.escape(apk.optString("name"))
+                val fromBody = Regex("([0-9a-fA-F]{64})\\s+\\*?$assetName\\b").find(bodyText)?.groupValues?.get(1)
+                    ?: Regex("SHA-256\\s*[:：]\\s*([0-9a-fA-F]{64})", RegexOption.IGNORE_CASE).find(bodyText)?.groupValues?.get(1)
+                fromBody?.lowercase().orEmpty()
+            }
             require(digest.matches(Regex("[0-9a-f]{64}"))) { "APK 缺少有效 SHA-256 摘要" }
             val size = apk.optLong("size")
             require(size in 1..MAX_APK) { "APK 大小无效或超过 256 MiB" }
@@ -336,7 +350,7 @@ internal class AppUpdates(
             }
             val page = root.optString("html_url").takeIf { it.isNotBlank() && it != "null" }
                 ?.let { runCatching { safeUrl(it) }.getOrNull() } ?: fallbackPage
-            val notes = root.optString("body").takeUnless { it == "null" }.orEmpty().take(16_000)
+            val notes = bodyText.take(16_000)
             return AppRelease(tag, notes, download, size, digest, page, source)
         }
     }

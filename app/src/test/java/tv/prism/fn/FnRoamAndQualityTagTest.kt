@@ -153,4 +153,92 @@ class FnRoamAndQualityTagTest {
             assertTrue("Favorite override should be applied to roam track", returnedT3.data.optBoolean("fnFavorite"))
         }
     }
+
+    @Test fun mostPlayedSupportsExplicitCountsFrequencyFallbackAndEmptyHistory() = runBlocking {
+        // Case 1: explicit playCount & play_count alias
+        MockWebServer().use { nas ->
+            nas.start(InetAddress.getByName("127.0.0.1"), 0)
+            nas.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl?.encodedPath.orEmpty()
+                    return when {
+                        path.endsWith("/user/password-login") ->
+                            MockResponse().setBody("""{"code":0,"data":{"userToken":"tok"}}""")
+                        path.endsWith("/user/me") ->
+                            MockResponse().setBody("""{"code":0,"data":{"username":"tester"}}""")
+                        path.endsWith("/play-history/list") -> {
+                            val arr = JSONArray()
+                                .put(trackJson("a", "Low").put("playCount", 2))
+                                .put(trackJson("b", "High").put("play_count", 9))
+                                .put(trackJson("c", "Mid").put("playCount", 5))
+                            MockResponse().setBody(JSONObject().put("code", 0).put("data", JSONObject().put("list", arr).put("total", 3)).toString())
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            val repo = FnMusic(InMemoryProfileStore(), FnWire(testClient()))
+            val url = nas.url("/music/").newBuilder().host("127.0.0.1").build()
+            repo.saveConnection(FnMusic.Connection(url, url, false), null, "NAS", "tester", "secret")
+            val page = repo.browse(FnKind.MOST_PLAYED)
+            assertEquals(listOf("b", "c", "a"), page.tracks.map { it.data.optString("fnGuid") })
+            assertEquals(9, page.tracks.first().data.optInt("playCount"))
+        }
+
+        // Case 2: no explicit playCount -> frequency aggregation fallback
+        MockWebServer().use { nas ->
+            nas.start(InetAddress.getByName("127.0.0.1"), 0)
+            nas.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl?.encodedPath.orEmpty()
+                    return when {
+                        path.endsWith("/user/password-login") ->
+                            MockResponse().setBody("""{"code":0,"data":{"userToken":"tok"}}""")
+                        path.endsWith("/user/me") ->
+                            MockResponse().setBody("""{"code":0,"data":{"username":"tester"}}""")
+                        path.endsWith("/play-history/list") -> {
+                            val arr = JSONArray()
+                                .put(trackJson("x", "Played Once"))
+                                .put(trackJson("y", "Played Thrice"))
+                                .put(trackJson("y", "Played Thrice"))
+                                .put(trackJson("y", "Played Thrice"))
+                            MockResponse().setBody(JSONObject().put("code", 0).put("data", JSONObject().put("list", arr).put("total", 4)).toString())
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            val repo = FnMusic(InMemoryProfileStore(), FnWire(testClient()))
+            val url = nas.url("/music/").newBuilder().host("127.0.0.1").build()
+            repo.saveConnection(FnMusic.Connection(url, url, false), null, "NAS", "tester", "secret")
+            val page = repo.browse(FnKind.MOST_PLAYED)
+            assertEquals(listOf("y", "x"), page.tracks.map { it.data.optString("fnGuid") })
+            assertEquals(3, page.tracks.first().data.optInt("playCount"))
+        }
+
+        // Case 3: empty history returns empty page without throwing
+        MockWebServer().use { nas ->
+            nas.start(InetAddress.getByName("127.0.0.1"), 0)
+            nas.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl?.encodedPath.orEmpty()
+                    return when {
+                        path.endsWith("/user/password-login") ->
+                            MockResponse().setBody("""{"code":0,"data":{"userToken":"tok"}}""")
+                        path.endsWith("/user/me") ->
+                            MockResponse().setBody("""{"code":0,"data":{"username":"tester"}}""")
+                        path.endsWith("/play-history/list") ->
+                            MockResponse().setBody("""{"code":0,"data":{"list":[],"total":0}}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            val repo = FnMusic(InMemoryProfileStore(), FnWire(testClient()))
+            val url = nas.url("/music/").newBuilder().host("127.0.0.1").build()
+            repo.saveConnection(FnMusic.Connection(url, url, false), null, "NAS", "tester", "secret")
+            val page = repo.browse(FnKind.MOST_PLAYED)
+            assertTrue(page.tracks.isEmpty())
+            assertFalse(page.hasMore)
+        }
+    }
 }
