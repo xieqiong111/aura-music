@@ -491,6 +491,7 @@ internal fun AppearanceSettings(
     val idleActionOptions = listOf(
         "gallery" to "氛围画框",
         "immersion" to "沉浸歌词",
+        "zoom_immersion" to "放大沉浸",
         "screen_off" to "纯黑熄屏",
     )
     val idleSwitchFocus = remember { FocusRequester() }
@@ -551,6 +552,8 @@ internal fun PlaybackSettings(
     pluginWorkerLimit: Int,
     automaticWorkers: Int,
     showMiniLyrics: Boolean,
+    showPlayerLyrics: Boolean = true,
+    immersionZoom: Boolean = false,
     lyricFontLevel: String,
     hideHeading: Boolean,
     subLyrics: Boolean,
@@ -606,6 +609,22 @@ internal fun PlaybackSettings(
     /* All lyric-display preferences live in this card. Time calibration
     stays on the player page — it only makes sense while listening. */
     SettingsCard("歌词") {
+        PrismSwitchRow(
+            "播放页歌词",
+            showPlayerLyrics,
+            { updatePreference("playerLyrics", it.toString()) },
+            edgeToRail.rememberFocus(bodyFocusMemory),
+            description = "关闭后播放页仅保留大封面展示",
+        )
+        SettingsDivider()
+        PrismSwitchRow(
+            "放大沉浸式",
+            immersionZoom,
+            { updatePreference("immersionZoom", it.toString()) },
+            edgeToRail.rememberFocus(bodyFocusMemory),
+            description = "沉浸模式使用更大字号歌词与更大封面",
+        )
+        SettingsDivider()
         PrismSwitchRow(
             "播放条歌词",
             showMiniLyrics,

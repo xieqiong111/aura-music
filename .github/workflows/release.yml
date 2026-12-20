@@ -62,7 +62,9 @@ jobs:
           ./gradlew --no-daemon \
             :app:testDebugUnitTest \
             :app:verifyReleaseGuardrails \
-            :release-smoke:assembleMinified
+            :release-smoke:assembleMinified \
+            :remote-app:testDebugUnitTest \
+            :remote-app:lintDebug
           ./tools/aura-dsp/check-media3.sh
           ./tools/aura/test-fnwire.sh
       - name: Restore existing app signing key
@@ -84,9 +86,11 @@ jobs:
           AURA_KEY_ALIAS: ${{ secrets.AURA_KEY_ALIAS || secrets.PRISM_KEY_ALIAS }}
           AURA_KEY_PASSWORD: ${{ secrets.AURA_KEY_PASSWORD || secrets.PRISM_KEY_PASSWORD }}
         run: |
-          ./gradlew --no-daemon :app:prepareReleaseAssets \
+          ./gradlew --no-daemon :app:prepareReleaseAssets :remote-app:assembleRelease \
             -PupdateRepository="$GITHUB_REPOSITORY" \
             -PupdateMirrorBase="$UPDATE_MIRROR_BASE"
+          cp remote-app/build/outputs/apk/release/remote-app-release.apk app/build/release-assets/Aura-Remote.apk
+          (cd app/build/release-assets && sha256sum Aura-Remote.apk >> SHA256SUMS.txt)
       - name: Verify APK
         if: env.DRY_RUN != 'true'
         run: |
@@ -94,6 +98,12 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/aura-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/aura-badging.txt"; then
             echo 'Refusing to publish a debuggable APK'
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify remote-app/build/outputs/apk/release/remote-app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging remote-app/build/outputs/apk/release/remote-app-release.apk > "$RUNNER_TEMP/aura-remote-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/aura-remote-badging.txt"; then
+            echo 'Refusing to publish a debuggable remote APK'
             exit 1
           fi
       - name: Compress release mapping
@@ -106,6 +116,7 @@ jobs:
             --title "Aura Music $RELEASE_TAG" --notes-file app/build/release-assets/notes.md
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             app/build/release-assets/Aura-Music.apk \
+            app/build/release-assets/Aura-Remote.apk \
             app/build/release-assets/latest.json \
             app/build/release-assets/mapping.txt.gz \
             app/build/release-assets/SHA256SUMS.txt

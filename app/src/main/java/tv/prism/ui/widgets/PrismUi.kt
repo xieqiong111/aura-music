@@ -353,6 +353,46 @@ private object AmbienceCache {
     }
 }
 
+/**
+ * Extract 4 quadrant average ARGB colours ordered [topLeft, bottomLeft, bottomRight, topRight]
+ * so TV ambience matches the phone Apple Music-style cover-adaptive mesh backdrop.
+ */
+internal fun extractQuadrantPalette(pixels: IntArray, width: Int, height: Int): List<Int> {
+    if (width <= 0 || height <= 0 || pixels.size < width * height) return emptyList()
+    val sums = Array(4) { LongArray(4) }
+    val midX = width / 2
+    val midY = height / 2
+    val step = if (width >= 32 && height >= 32) 2 else 1
+    var y = 0
+    while (y < height) {
+        val row = y * width
+        val rowBottom = y >= midY
+        var x = 0
+        while (x < width) {
+            val px = pixels[row + x]
+            val q = when {
+                !rowBottom && x < midX -> 0 // top-left
+                rowBottom && x < midX -> 1  // bottom-left
+                rowBottom -> 2              // bottom-right
+                else -> 3                   // top-right
+            }
+            sums[q][0] += (px ushr 16) and 0xFF
+            sums[q][1] += (px ushr 8) and 0xFF
+            sums[q][2] += px and 0xFF
+            sums[q][3] += 1L
+            x += step
+        }
+        y += step
+    }
+    return sums.map { sum ->
+        val n = sum[3].coerceAtLeast(1L)
+        val r = (sum[0] / n).toInt().coerceIn(0, 255)
+        val g = (sum[1] / n).toInt().coerceIn(0, 255)
+        val b = (sum[2] / n).toInt().coerceIn(0, 255)
+        (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+}
+
 @Composable
 internal fun rememberAmbience(song: Song?): List<Int> {
     val tier = LocalAuraVisualTier.current
@@ -364,18 +404,27 @@ internal fun rememberAmbience(song: Song?): List<Int> {
             runCatching {
                 val request = ImageRequest.Builder(context)
                     .data(artwork)
-                    .size(if (tier == AuraVisualTier.Lite) 48 else 96)
+                    .size(if (tier == AuraVisualTier.Lite) 48 else 64)
                     .memoryCachePolicy(CachePolicy.DISABLED)
                     .allowHardware(false)
                     .build()
                 val bitmap = ((context.imageLoader.execute(request) as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
                 if (bitmap == null) emptyList() else {
-                    val palette = Palette.from(bitmap)
-                        .maximumColorCount(if (tier == AuraVisualTier.Lite) 8 else 16)
-                        .generate()
-                    listOfNotNull(
-                        palette.vibrantSwatch?.rgb, palette.mutedSwatch?.rgb, palette.darkMutedSwatch?.rgb,
-                    ).ifEmpty { listOfNotNull(palette.dominantSwatch?.rgb) }
+                    val w = bitmap.width
+                    val h = bitmap.height
+                    val quad = if (w > 0 && h > 0 && w * h <= 64 * 64) {
+                        val pixels = IntArray(w * h)
+                        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+                        extractQuadrantPalette(pixels, w, h)
+                    } else emptyList()
+                    quad.ifEmpty {
+                        val palette = Palette.from(bitmap)
+                            .maximumColorCount(if (tier == AuraVisualTier.Lite) 8 else 16)
+                            .generate()
+                        listOfNotNull(
+                            palette.vibrantSwatch?.rgb, palette.mutedSwatch?.rgb, palette.darkMutedSwatch?.rgb,
+                        ).ifEmpty { listOfNotNull(palette.dominantSwatch?.rgb) }
+                    }
                 }
             }.getOrDefault(emptyList())
         }

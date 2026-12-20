@@ -40,6 +40,7 @@ internal class PhoneSessions(
     private var formTimeout: Runnable? = null
     internal var formTitle by mutableStateOf("手机代填")
     private var formReturn: (() -> Unit)? = null
+    private val discovery = RemoteDiscovery(context)
 
     internal fun dismissActive() {
         val returnToForm = if (remoteMode) null else formReturn
@@ -91,6 +92,7 @@ internal class PhoneSessions(
         timeout?.let { handler.removeCallbacks(it) }
         session?.close()
         if (remote) {
+            discovery.stop()
             remotePrune?.let { handler.removeCallbacks(it) }
             remotePrune = null
             remoteSession = null
@@ -184,6 +186,7 @@ internal class PhoneSessions(
             remoteMode = true
             remoteAutoDismissArmed = true
             dialogVisible = true
+            discovery.start(session.url, partyMode = false)
             scheduleRemoteTimeout()
             pruneRemoteClients()
         } catch (e: Exception) { onStatus("无法启动手机遥控：${e.message}") }

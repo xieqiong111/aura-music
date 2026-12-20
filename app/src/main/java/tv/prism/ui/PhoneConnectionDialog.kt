@@ -157,6 +157,19 @@ internal fun PhoneConnectionDialog(
                         lineHeight = 19.sp,
                     )
                     if (phoneRemoteMode) {
+                        val endpointHint = remember(url) {
+                            runCatching {
+                                val u = java.net.URI(url)
+                                if (u.host != null && u.port > 0) "${u.host}:${u.port}" else ""
+                            }.getOrDefault("")
+                        }
+                        if (endpointHint.isNotBlank()) {
+                            Text(
+                                "局域网地址：$endpointHint（支持「极光遥控」App 扫码/自动发现）",
+                                color = c.muted.copy(alpha = .82f),
+                                fontSize = 11.sp,
+                            )
+                        }
                         Box(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))

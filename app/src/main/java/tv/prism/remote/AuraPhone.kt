@@ -13,7 +13,9 @@ import org.json.JSONObject
 import tv.prism.audio.signal.AuraCommands
 import tv.prism.fn.FnKind
 import tv.prism.fn.FnMusic
+import tv.prism.library.MusicLibrary
 import tv.prism.library.Song
+import tv.prism.ui.aura.fnTrackQualityTag
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -29,12 +31,22 @@ internal class AuraPhone(
     private val owner: () -> Boolean,
     private val play: (List<Song>) -> Unit,
     private val enqueue: (Song) -> Unit,
+    private val libraryProvider: () -> MusicLibrary? = { null },
+    private val playAt: ((List<Song>, Int) -> Unit)? = null,
+    private val registerCover: ((String) -> String)? = null,
+    private val roamAction: (suspend () -> Unit)? = null,
 ) {
     private class Ref(
         val client: String, val server: String, val kind: FnKind, val parent: String,
         val query: String, val page: Int, val songs: List<Song>, val groups: List<Pair<String,FnKind>>,
     )
+    private class LocalRef(
+        val client: String, val section: String, val playlistId: String, val songs: List<Song>,
+    )
     private val refs = LinkedHashMap<String,Ref>()
+    private val localRefs = LinkedHashMap<String,LocalRef>()
+    private fun coverKey(artwork: String): String =
+        artwork.trim().takeIf { it.isNotBlank() }?.let { registerCover?.invoke(it).orEmpty() }.orEmpty()
     private fun fail(reason:String) = JSONObject().put("ok",false).put("error",reason).toString()
     private fun ok() = JSONObject().put("ok",true)
     private fun entitled() { check(owner()) }
@@ -57,8 +69,9 @@ internal class AuraPhone(
                     p.volume=v
                     ok().put("volume", (v*100).toInt()).toString()
                 }
-                "browse","open","page","play","queue","playPage","playAlbum","playPlaylist","favorite","createPlaylist",
-                "renamePlaylist","deletePlaylist","addToPlaylist","removeFromPlaylist" -> library(client,op,b)
+                "browse","open","page","play","playTrackInList","queue","playPage","playAlbum","playPlaylist","favorite","createPlaylist",
+                "renamePlaylist","deletePlaylist","addToPlaylist","removeFromPlaylist","roam" -> library(client,op,b)
+                "localOverview","localBrowse","localPlay","localQueue","localPlayAll" -> localLibrary(client,op,b)
                 else -> fail("未知操作")
             }
         } catch(cancel:CancellationException){throw cancel}
@@ -132,10 +145,133 @@ internal class AuraPhone(
         return configResult(Bundle().apply{putString("mode","DSP");putString("firSha256",file);putDouble("firGainDb",gain);putInt("firTrimFrames",trim)})
     }
 
+    private suspend fun localLibrary(client: String, op: String, b: JSONObject): String {
+        entitled()
+        val lib = libraryProvider() ?: return fail("本机曲库暂不可用")
+        val state = lib.state.value
+        val fnConnected = runCatching { FnMusic.get(context).activeId != null }.getOrDefault(false)
+        fun ref(): LocalRef {
+            val r = localRefs[b.getString("ref")] ?: error("expired")
+            require(r.client == client)
+            return r
+        }
+        return when (op) {
+            "localOverview" -> {
+                val playlists = state.playlists.map { pl ->
+                    JSONObject()
+                        .put("id", pl.id)
+                        .put("name", pl.name.take(200))
+                        .put("count", pl.songs.size)
+                        .put("coverKey", coverKey(pl.songs.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty()))
+                }
+                ok()
+                    .put("fnConnected", fnConnected)
+                    .put("favoritesCount", state.favorites.size)
+                    .put("recentCount", state.recent.size)
+                    .put("subjectsCount", state.subjects.size)
+                    .put("playlists", JSONArray(playlists))
+                    .toString()
+            }
+            "localBrowse" -> {
+                val section = b.optString("section", "favorites")
+                val page = b.optInt("page", 1).coerceIn(1, 500)
+                val pageSize = 50
+                val playlistId = b.optString("id")
+                val allSongs: List<Song> = when (section) {
+                    "favorites" -> state.favorites
+                    "recent" -> state.recent
+                    "playlist" -> state.playlists.firstOrNull { it.id == playlistId }?.songs.orEmpty()
+                    else -> emptyList()
+                }
+                val from = ((page - 1) * pageSize).coerceAtMost(allSongs.size)
+                val to = (from + pageSize).coerceAtMost(allSongs.size)
+                val slice = if (from < to) allSongs.subList(from, to) else emptyList()
+                val key = UUID.randomUUID().toString()
+                localRefs[key] = LocalRef(client, section, playlistId, slice)
+                while (localRefs.size > 24) localRefs.entries.iterator().let { it.next(); it.remove() }
+                val res = ok()
+                    .put("ref", key)
+                    .put("section", section)
+                    .put("page", page)
+                    .put("total", allSongs.size)
+                    .put("more", to < allSongs.size)
+                    .put("songs", JSONArray(slice.map { song ->
+                        JSONObject()
+                            .put("title", song.title.take(240))
+                            .put("artist", song.artist.take(180))
+                            .put("album", song.album.take(180))
+                            .put("source", song.sourceLabel.take(80))
+                            .put("duration", song.durationLabel)
+                            .put("coverKey", coverKey(song.artwork))
+                    }))
+                if (section == "playlists") {
+                    res.put("groups", JSONArray(state.playlists.map { pl ->
+                        JSONObject()
+                            .put("id", pl.id)
+                            .put("name", pl.name.take(200))
+                            .put("count", pl.songs.size)
+                            .put("coverKey", coverKey(pl.songs.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty()))
+                    }))
+                } else if (section == "subjects") {
+                    res.put("groups", JSONArray(state.subjects.take(100).map { subj ->
+                        JSONObject()
+                            .put("name", subj.title.take(200))
+                            .put("kind", subj.kindLabel)
+                            .put("coverKey", coverKey(subj.artwork))
+                    }))
+                }
+                res.toString()
+            }
+            "localPlay" -> {
+                val r = ref()
+                val index = b.getInt("index")
+                require(index in r.songs.indices)
+                val full = when (r.section) {
+                    "favorites" -> state.favorites
+                    "recent" -> state.recent
+                    "playlist" -> state.playlists.firstOrNull { it.id == r.playlistId }?.songs.orEmpty()
+                    else -> r.songs
+                }.ifEmpty { r.songs }
+                val picked = r.songs[index]
+                val fullIndex = full.indexOfFirst { it.key == picked.key }.takeIf { it >= 0 } ?: 0
+                if (playAt != null) playAt.invoke(full, fullIndex) else play(listOf(picked))
+                ok().toString()
+            }
+            "localQueue" -> {
+                val r = ref()
+                enqueue(r.songs[b.getInt("index")])
+                ok().toString()
+            }
+            "localPlayAll" -> {
+                val r = ref()
+                val full = when (r.section) {
+                    "favorites" -> state.favorites
+                    "recent" -> state.recent
+                    "playlist" -> state.playlists.firstOrNull { it.id == r.playlistId }?.songs.orEmpty()
+                    else -> r.songs
+                }.ifEmpty { r.songs }
+                require(full.isNotEmpty())
+                play(full)
+                ok().toString()
+            }
+            else -> fail("未知操作")
+        }
+    }
+
     private suspend fun library(client:String,op:String,b:JSONObject):String {
         val api=FnMusic.get(context)
         val server=api.activeId?:return fail("先在电视上登录飞牛音乐")
         fun stillCurrent(){ entitled();check(api.activeId==server) }
+        if(op=="roam"){
+            if(roamAction!=null) roamAction.invoke()
+            else {
+                val batch=api.roamBatch(12)
+                stillCurrent()
+                require(batch.isNotEmpty())
+                play(batch)
+            }
+            return ok().toString()
+        }
         fun ref(key:String="ref"):Ref {
             val r=refs[b.getString(key)] ?: error("expired")
             require(r.server==server && r.client==client); return r
@@ -162,12 +298,27 @@ internal class AuraPhone(
             while(refs.size>24) refs.entries.iterator().let{it.next();it.remove()}
             return ok().put("ref",key).put("kind",kind.name).put("page",page).put("more",pageData.hasMore)
                 .put("groups",JSONArray(groups.map{it.name.take(240)}))
-                .put("songs",JSONArray(songs.map{JSONObject().put("title",it.title.take(240)).put("artist",it.artist.take(180)).put("album",it.album.take(180)).put("fav",api.isFavorite(it))})).toString()
+                .put("groupItems",JSONArray(groups.map{JSONObject().put("name",it.name.take(240)).put("kind",it.next.name).put("coverKey",coverKey(it.artwork))}))
+                .put("songs",JSONArray(songs.map{
+                    JSONObject()
+                        .put("title",it.title.take(240))
+                        .put("artist",it.artist.take(180))
+                        .put("album",it.album.take(180))
+                        .put("duration",it.durationLabel)
+                        .put("quality", fnTrackQualityTag(it.data.optJSONObject("fnSource")).orEmpty())
+                        .put("coverKey",coverKey(it.artwork))
+                        .put("fav",api.isFavorite(it))
+                })).toString()
         }
         if(op=="createPlaylist"){val name=b.getString("name").trim();require(name.length in 1..128);api.createPlaylist(name);return ok().toString()}
         val r=ref()
         when(op){
             "play" -> play(listOf(r.songs[b.getInt("index")]))
+            "playTrackInList" -> {
+                val index = b.getInt("index")
+                require(index in r.songs.indices)
+                if (playAt != null) playAt.invoke(r.songs, index) else play(listOf(r.songs[index]))
+            }
             "queue" -> enqueue(r.songs[b.getInt("index")])
             "playPage" -> {require(r.songs.isNotEmpty());play(r.songs)}
             "playAlbum","playPlaylist" -> {

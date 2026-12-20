@@ -49,7 +49,10 @@ jobs:
             :app:assembleDebug \
             :app:assembleDebugAndroidTest \
             :app:verifyReleaseGuardrails \
-            :release-smoke:assembleMinified
+            :release-smoke:assembleMinified \
+            :remote-app:testDebugUnitTest \
+            :remote-app:lintDebug \
+            :remote-app:assembleDebug
 
       - name: Run Media3 AudioProcessor and FnWire host vectors
         run: |

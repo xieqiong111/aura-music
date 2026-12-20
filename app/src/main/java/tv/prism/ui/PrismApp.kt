@@ -827,9 +827,17 @@ internal fun MainActivity.PrismApp() {
             if (phoneSessions.showRemoteQr()) return
             val issuedForOwner = !partyMode
             var issuedSession: tv.prism.remote.PhoneInput? = null
-            val auraPhone = tv.prism.remote.AuraPhone(context = this@PrismApp, player = { controller },
+            val auraPhone = tv.prism.remote.AuraPhone(
+                context = this@PrismApp,
+                player = { controller },
                 owner = { issuedForOwner && issuedSession != null && issuedSession === phoneSessions.remoteSession && !partyMode && !restoringBackup },
-                play = { songs -> playCollection(songs) }, enqueue = { song -> enqueueSong(song, false) })
+                play = { songs -> playCollection(songs) },
+                enqueue = { song -> enqueueSong(song, false) },
+                libraryProvider = { library },
+                playAt = { songs, index -> playCollection(songs, shuffle = false, startIndex = index) },
+                registerCover = ::registerRemoteBrowseCover,
+                roamAction = { startFnRoam(restart = true) },
+            )
             val commands = PhoneRemoteCommands(
                 aura = auraPhone::execute,
                 isRestoring = { restoringBackup },
@@ -3248,7 +3256,8 @@ internal fun MainActivity.PrismApp() {
                                             sectionEntryFocus.getValue("外观"), sectionFocus.getValue("外观").requester,
                                             navTabFocus, entryUpScrollsBack, edgeToRail, bodyFocusMemory, ::updatePreference)
                                         "播放" -> PlaybackSettings(quality, autoSourceFallback, playMode, pluginWorkerLimit,
-                                            PluginWorkers.automatic(this@PrismApp), showMiniLyrics, lyricFontLevel, hideHeading, subLyrics,
+                                            PluginWorkers.automatic(this@PrismApp), showMiniLyrics, showPlayerLyrics, immersionZoom,
+                                            lyricFontLevel, hideHeading, subLyrics,
                                             lyricLrclib, lyricKugou, lyricNetease,
                                             sectionEntryFocus.getValue("播放"), entryEdge, edgeToRail, bodyFocusMemory,
                                             ::updatePreference, { setAutoSourceFallback(it) })
@@ -3513,6 +3522,10 @@ internal fun MainActivity.PrismApp() {
                                     updatePreference("lyricFontLevel", level)
                                 },
                                 hideHeading = hideHeading, onHideHeading = { updatePreference("hideHeading", it.toString()) },
+                                showLyrics = showPlayerLyrics,
+                                onShowLyrics = { show -> updatePreference("playerLyrics", show.toString()) },
+                                immersionZoom = immersionZoom,
+                                onImmersionZoom = { enabled -> updatePreference("immersionZoom", enabled.toString()) },
                                 subLyrics = subLyrics,
                                 lyricTranslating = lyricTranslating,
                                 onSubLyrics = { show ->

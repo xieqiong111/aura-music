@@ -1266,6 +1266,8 @@ internal class PhoneRemoteSnapshot {
         oledPixelShift: Boolean = true, playerIdleEnabled: Boolean = false,
         playerIdleMinutes: Int = 5, playerIdleAction: String = "gallery",
         partyMode: Boolean = false,
+        playerLyrics: Boolean = true, immersionZoom: Boolean = false,
+        fnConnected: Boolean = false,
     ) {
         json.put("preferredQuality", preferredQuality)
             .put("hideHeading", hideHeading)
@@ -1273,6 +1275,9 @@ internal class PhoneRemoteSnapshot {
             .put("lyricKugou", lyricKugou)
             .put("lyricNetease", lyricNetease)
             .put("miniLyrics", miniLyrics)
+            .put("playerLyrics", playerLyrics)
+            .put("immersionZoom", immersionZoom)
+            .put("fnConnected", fnConnected)
             .put("theme", theme)
             .put("reduceMotion", reduceMotion)
             .put("oledPixelShift", oledPixelShift)

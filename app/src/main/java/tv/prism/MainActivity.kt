@@ -480,6 +480,8 @@ class MainActivity : ComponentActivity() {
     internal var durationMs by mutableLongStateOf(0L)
     internal var theme by mutableStateOf("gold")
     internal var showMiniLyrics by mutableStateOf(false)
+    internal var showPlayerLyrics by mutableStateOf(true)
+    internal var immersionZoom by mutableStateOf(false)
     internal var reduceMotion by mutableStateOf(false)
     internal var oledPixelShift by mutableStateOf(true)
     internal var playerIdleEnabled by mutableStateOf(false)
@@ -1402,7 +1404,7 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         }
-        playerIdleAction = getSharedPreferences("appearance", MODE_PRIVATE).getString("player_idle_action", "gallery").let { if (it in setOf("gallery", "immersion", "screen_off")) it!! else "gallery" }
+        playerIdleAction = getSharedPreferences("appearance", MODE_PRIVATE).getString("player_idle_action", "gallery").let { if (it in setOf("gallery", "immersion", "zoom_immersion", "screen_off")) it!! else "gallery" }
         partyMode = getSharedPreferences("playback", MODE_PRIVATE).getBoolean("party_mode", false)
         if (!partyMode) {
             partySearches.values.forEach { it.session.cancel() }
@@ -1413,6 +1415,8 @@ class MainActivity : ComponentActivity() {
         lyricFontLevel = getSharedPreferences("appearance", MODE_PRIVATE).getString("lyric_font_level", "标准") ?: "标准"
         hideHeading = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("hide_heading", true)
         subLyrics = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("sub_lyrics", true)
+        showPlayerLyrics = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("player_lyrics", true)
+        immersionZoom = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("immersion_zoom", false)
         lyricLrclib = LyricSourcePrefs.lrclib(this)
         lyricKugou = LyricSourcePrefs.kugou(this)
         lyricNetease = LyricSourcePrefs.netease(this)
@@ -1937,10 +1941,15 @@ class MainActivity : ComponentActivity() {
         if (queue.size - queueIndex <= 3) ensurePersonalRadarTail()
     }
 
-    internal fun playCollection(songs: List<Song>, shuffle: Boolean = false) {
+    internal fun playCollection(songs: List<Song>, shuffle: Boolean = false, startIndex: Int = -1) {
         if (songs.isEmpty()) return
         updatePreference("mode", (if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.SEQUENTIAL).id)
-        playQueue(songs, if (shuffle) songs.indices.random() else 0)
+        val index = when {
+            startIndex in songs.indices -> startIndex
+            shuffle -> songs.indices.random()
+            else -> 0
+        }
+        playQueue(songs, index)
     }
 
     /* A single pick joins the listening context instead of replacing it: insert right after
@@ -3556,10 +3565,12 @@ class MainActivity : ComponentActivity() {
                 theme = value
                 getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("theme", value).apply()
             }
-            "miniLyrics", "reduceMotion", "subLyrics", "hideHeading", "oledPixelShift" -> {
+            "miniLyrics", "playerLyrics", "immersionZoom", "reduceMotion", "subLyrics", "hideHeading", "oledPixelShift" -> {
                 val enabled = value.toBooleanStrictOrNull() ?: error("开关值无效")
                 val preference = when (key) {
                     "miniLyrics" -> { showMiniLyrics = enabled; "mini_lyrics" }
+                    "playerLyrics" -> { showPlayerLyrics = enabled; "player_lyrics" }
+                    "immersionZoom" -> { immersionZoom = enabled; "immersion_zoom" }
                     "reduceMotion" -> { reduceMotion = enabled; "reduce_motion" }
                     "hideHeading" -> { hideHeading = enabled; "hide_heading" }
                     "oledPixelShift" -> { oledPixelShift = enabled; "oled_pixel_shift" }
@@ -3594,7 +3605,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             "playerIdleAction" -> {
-                require(value in setOf("gallery", "immersion", "screen_off")) { "未知护屏模式" }
+                require(value in setOf("gallery", "immersion", "zoom_immersion", "screen_off")) { "未知护屏模式" }
                 playerIdleAction = value
                 getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("player_idle_action", value).apply()
             }
@@ -3670,7 +3681,7 @@ class MainActivity : ComponentActivity() {
         oledPixelShift = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("oled_pixel_shift", true)
         loadPlayerIdlePreferences()
         purgeLegacyDisplayPreferences()
-        playerIdleAction = getSharedPreferences("appearance", MODE_PRIVATE).getString("player_idle_action", "gallery").let { if (it in setOf("gallery", "immersion", "screen_off")) it!! else "gallery" }
+        playerIdleAction = getSharedPreferences("appearance", MODE_PRIVATE).getString("player_idle_action", "gallery").let { if (it in setOf("gallery", "immersion", "zoom_immersion", "screen_off")) it!! else "gallery" }
         partyMode = getSharedPreferences("playback", MODE_PRIVATE).getBoolean("party_mode", false)
         if (!partyMode) {
             partySearches.values.forEach { it.session.cancel() }
@@ -3681,6 +3692,8 @@ class MainActivity : ComponentActivity() {
         lyricFontLevel = getSharedPreferences("appearance", MODE_PRIVATE).getString("lyric_font_level", "标准") ?: "标准"
         hideHeading = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("hide_heading", true)
         subLyrics = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("sub_lyrics", true)
+        showPlayerLyrics = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("player_lyrics", true)
+        immersionZoom = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("immersion_zoom", false)
         lyricLrclib = LyricSourcePrefs.lrclib(this)
         lyricKugou = LyricSourcePrefs.kugou(this)
         lyricNetease = LyricSourcePrefs.netease(this)
@@ -3876,6 +3889,8 @@ class MainActivity : ComponentActivity() {
                 oledPixelShift = oledPixelShift, playerIdleEnabled = playerIdleEnabled,
                 playerIdleMinutes = playerIdleMinutes,
                 playerIdleAction = playerIdleAction, partyMode = partyMode,
+                playerLyrics = showPlayerLyrics, immersionZoom = immersionZoom,
+                fnConnected = tv.prism.fn.FnMusic.get(this@MainActivity).activeId != null,
             )
             sources(plugins, importTarget, importCapableCount, pluginReplacements.firstOrNull(), partyMode = partyMode)
             if (partyMode) {
@@ -3902,6 +3917,22 @@ class MainActivity : ComponentActivity() {
     private val remoteCoverCache = object : LinkedHashMap<String, Pair<String, ByteArray>>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, ByteArray>>?) = size > 8
     }
+    private val remoteBrowseArtwork = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 160
+    }
+
+    internal fun registerRemoteBrowseCover(artwork: String): String {
+        val clean = artwork.trim()
+        if (clean.isBlank()) return ""
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(clean.toByteArray(Charsets.UTF_8))
+            .take(10)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val key = "b:$hash"
+        synchronized(remoteBrowseArtwork) { remoteBrowseArtwork[key] = clean }
+        return key
+    }
+
     private val remoteCoverHttp by lazy {
         okhttp3.OkHttpClient.Builder()
             .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
@@ -3910,14 +3941,18 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun loadRemoteCover(songKey: String): Pair<String, ByteArray>? {
-        val song = if (songKey.isBlank()) {
-            playbackSong() ?: queue.getOrNull(queueIndex)
+        val artwork = if (songKey.startsWith("b:")) {
+            synchronized(remoteBrowseArtwork) { remoteBrowseArtwork[songKey] }.orEmpty()
         } else {
-            playbackSong()?.takeIf { it.key == songKey }
-                ?: queue.getOrNull(queueIndex)?.takeIf { it.key == songKey }
-                ?: queue.firstOrNull { it.key == songKey }
-        } ?: return null
-        val artwork = song.artwork.trim()
+            val song = if (songKey.isBlank()) {
+                playbackSong() ?: queue.getOrNull(queueIndex)
+            } else {
+                playbackSong()?.takeIf { it.key == songKey }
+                    ?: queue.getOrNull(queueIndex)?.takeIf { it.key == songKey }
+                    ?: queue.firstOrNull { it.key == songKey }
+            } ?: return null
+            song.artwork.trim()
+        }
         if (artwork.isBlank()) return null
         synchronized(remoteCoverCache) { remoteCoverCache[artwork] }?.let { return it }
         val maxBytes = 2 * 1024 * 1024
