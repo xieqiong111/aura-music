@@ -1637,7 +1637,8 @@
 
   var coverKeyLoaded = "", coverUrlLoaded = "", amLyricsOpen = false, amLyricsKey = "", amLyricsData = [], amLyricsActiveIdx = -1;
   var amLyricsToggledAt = 0, amLyricPointerDown = null, amLyricMoved = false;
-  var libSource = "", libFnKind = "PLAYLISTS", libLocalSec = "favorites", libCurPlaylistId = "", libStack = [], libCur = null, libBusy = false, libInitDone = false;
+  var libSource = "", libFnKind = "PLAYLISTS", libLocalSec = "favorites", libCurPlaylistId = "", libStack = [], libCur = null, libBusy = false, libInitDone = false, libUserPickedSource = false;
+  var lastSubLyricsShown = null;
   var showTabBase = null;
   function showTab(name){
     if (tabNames.indexOf(name) < 0) name = "play";
@@ -1822,6 +1823,8 @@
     } else if (tab === "cloud" && !cloudReadyAvailable) {
       showTab("library");
     }
+    if (tab === "library" && !libInitDone) ensureLibraryLoaded();
+    if (amLyricsOpen && lastSubLyricsShown !== (s.subLyrics !== false) && amLyricsData.length) renderAmLyricsList();
     var hasQueue = (s.queueSize || 0) > 0 || !!s.mvActive;
     $("where").textContent = party
       ? "聚会点歌台 · 客厅接龙点歌"
@@ -3779,8 +3782,10 @@
       box.innerHTML = '<p class="am-lyric-empty">暂无歌词</p>';
       return;
     }
+    var showSub = !(state && state.subLyrics === false);
+    lastSubLyricsShown = showSub;
     box.innerHTML = amLyricsData.map(function(line, i){
-      var sub = line.s ? '<small>' + esc(line.s) + '</small>' : '';
+      var sub = (showSub && line.s) ? '<small>' + esc(line.s) + '</small>' : '';
       return '<button type="button" class="am-lyric-line" data-lyric-ms="' + Number(line.t || 0) + '" data-lyric-idx="' + i + '">' + esc(line.l || "…") + sub + '</button>';
     }).join("");
     amLyricsActiveIdx = -1;
@@ -4317,21 +4322,25 @@
     return fetchJson("/action", {
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({type:"aura", value:JSON.stringify(payload)})
+      body:JSON.stringify({type:"aura", value:JSON.stringify(payload), cid:partyClientId})
     }, timeoutMs || 15000).then(function(res){
-      if (!res || !res.ok || !res.data) return {ok:false, error:(res && res.error) || "请求失败"};
-      try { return JSON.parse(res.data); } catch (e) { return {ok:false, error:"响应解析失败"}; }
+      if (!res || !res.ok) return {ok:false, error:(res && res.error) || "请求失败"};
+      if (typeof res.data === "string"){
+        try { return JSON.parse(res.data); } catch (e) { return {ok:false, error:"响应解析失败"}; }
+      }
+      return res;
     }).catch(function(){ return {ok:false, error:"连接电视失败，请稍后重试"}; });
   }
   function libCoverUrl(key){
     if (!key) return "";
     return base + "/cover?k=" + encodeURIComponent(key);
   }
-  function setLibSource(src){
+  function setLibSource(src, userInitiated){
     if (src === "cloud"){
       showTab("cloud");
       return;
     }
+    if (userInitiated) libUserPickedSource = true;
     libSource = src;
     $("lib-src-fn").classList.toggle("on", src === "fn");
     $("lib-src-local").classList.toggle("on", src === "local");
@@ -4345,10 +4354,11 @@
     }
   }
   function ensureLibraryLoaded(){
+    if (!state) return;
     if (libInitDone) return;
     libInitDone = true;
-    var defaultSrc = (state && state.fnConnected) ? "fn" : "local";
-    setLibSource(defaultSrc);
+    var defaultSrc = (!libUserPickedSource && state.fnConnected) ? "fn" : (libSource || "local");
+    setLibSource(defaultSrc, false);
   }
   function renderLibLoading(msg){
     $("lib-status").textContent = msg || "正在读取…";
@@ -4489,7 +4499,7 @@
   }
   $("lib-sources").addEventListener("click", function(event){
     var btn = event.target.closest("[data-lib-src]");
-    if (btn) setLibSource(btn.getAttribute("data-lib-src"));
+    if (btn) setLibSource(btn.getAttribute("data-lib-src"), true);
   });
   $("lib-fn-pills").addEventListener("click", function(event){
     var btn = event.target.closest("[data-fn-kind]");

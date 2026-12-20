@@ -110,4 +110,45 @@ class LyricTranslationTest {
         val rejected = LyricSources.mergeSupplementalTranslation(primary, mismatched)
         assertSame(primary, rejected)
     }
+
+    @Test
+    fun `extracts inline bracketed and bilingual translations below lyric line`() {
+        val bracketed = Lyrics.parse("[00:10.00]そうやって決めたのに [明明都已就此下定决心]").single()
+        assertEquals("そうやって決めたのに", bracketed.text)
+        assertEquals("明明都已就此下定决心", bracketed.translation)
+        assertEquals(listOf("明明都已就此下定决心"), bracketed.supportingLines)
+
+        val fullBracket = Lyrics.parse("[00:12.00]君と歩く夜【与你同行的夜晚】").single()
+        assertEquals("君と歩く夜", fullBracket.text)
+        assertEquals("与你同行的夜晚", fullBracket.translation)
+
+        val paren = Lyrics.parse("[00:14.00]Starlight in the sky（星空之光）").single()
+        assertEquals("Starlight in the sky", paren.text)
+        assertEquals("星空之光", paren.translation)
+
+        val slash = Lyrics.parse("[00:16.00]夜空に咲く花 / 绽放于夜空的花").single()
+        assertEquals("夜空に咲く花", slash.text)
+        assertEquals("绽放于夜空的花", slash.translation)
+
+        // Non-translation brackets & credits stay untouched
+        assertEquals("[Chorus]", Lyrics.parse("[00:18.00]La la la [Chorus]").single().text.takeLast(8))
+        assertEquals("君が「好き」と言った", Lyrics.parse("[00:20.00]君が「好き」と言った").single().text)
+        assertEquals("Yeah (oh yeah)", Lyrics.parse("[00:22.00]Yeah (oh yeah)").single().text)
+        assertEquals("かぐや (cv.夏吉ゆうこ)", Lyrics.parse("[00:24.00]かぐや (cv.夏吉ゆうこ)").single().text)
+
+        // Word-level timing trims trailing translation tokens
+        val timed = LyricLine(
+            timeMs = 10_000L,
+            text = "Hello world [你好世界]",
+            words = listOf(
+                LyricWord(10_000L, "Hello ", 10_500L),
+                LyricWord(10_500L, "world ", 11_000L),
+                LyricWord(11_000L, "[你好世界]", 12_000L),
+            ),
+        )
+        val trimmed = Lyrics.extractInlineTranslation(timed)
+        assertEquals("Hello world", trimmed.text)
+        assertEquals("你好世界", trimmed.translation)
+        assertEquals(2, trimmed.words?.size)
+    }
 }

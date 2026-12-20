@@ -125,6 +125,100 @@ object Lyrics {
     private const val MAX_STRUCTURED_TOTAL_SEGMENTS = 50_000
     private const val MAX_VOICE_LENGTH = 64
 
+    private val trailingBracketTrans = Regex("""^(.+?)\s*[\[【]([^\[\]【】]{2,})[\]】]\s*$""")
+    private val trailingParenTrans = Regex("""^(.+?)\s*[（(]([^()（）]{2,})[）)]\s*$""")
+    private val inlineSlashTrans = Regex("""^(.+?)\s*[/／]\s*(.+?)\s*$""")
+    private val sectionTagSet = setOf(
+        "verse", "chorus", "intro", "outro", "bridge", "pre-chorus", "prechorus",
+        "hook", "solo", "inst", "instrumental", "interlude", "music", "rap", "end",
+    )
+    private val nonTransParenPrefix = Regex("""^(cv|feat|ft|ver|version|prod|arr|mix|edit)\.?\b""", RegexOption.IGNORE_CASE)
+    private val kanaOrHangul = Regex("""[\u3040-\u30FF\uAC00-\uD7AF]""")
+    private val cjkHan = Regex("""[\u4E00-\u9FFF]""")
+    private val latinLetters = Regex("""[A-Za-z]""")
+
+    private fun hasForeignScript(text: String, minLatin: Int): Boolean =
+        kanaOrHangul.containsMatchIn(text) || latinLetters.findAll(text).count() >= minLatin
+
+    private fun isChineseTranslationCandidate(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.length < 2) return false
+        if (kanaOrHangul.containsMatchIn(clean)) return false
+        if (nonTransParenPrefix.containsMatchIn(clean)) return false
+        return cjkHan.findAll(clean).count() >= 2
+    }
+
+    private fun trimWordsToLength(words: List<LyricWord>?, maxLen: Int): List<LyricWord>? {
+        if (words.isNullOrEmpty()) return words
+        val kept = ArrayList<LyricWord>(words.size)
+        var cursor = 0
+        for (w in words) {
+            if (cursor >= maxLen) break
+            val nextEnd = cursor + w.text.length
+            if (nextEnd <= maxLen) {
+                kept.add(w)
+            } else {
+                val sliced = w.text.substring(0, maxLen - cursor).trimEnd()
+                if (sliced.isNotEmpty()) kept.add(w.copy(text = sliced))
+                break
+            }
+            cursor = nextEnd
+        }
+        return kept.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Split inline bilingual lyrics (e.g. `原文 [译文]`, `原文【译文】`, `原文（中文译文）`, `原文 / 中文译文`)
+     * into primary lyric text + `translation` so the player renders translations cleanly underneath like QQ Music.
+     */
+    internal fun extractInlineTranslation(line: LyricLine): LyricLine {
+        if (!line.translation.isNullOrBlank()) return line
+        val raw = line.text.trim()
+        if (raw.isEmpty()) return line
+
+        trailingBracketTrans.matchEntire(raw)?.let { m ->
+            val main = m.groupValues[1].trim()
+            val inner = m.groupValues[2].trim()
+            val lower = inner.lowercase()
+            val isPureDigitsOrTime = inner.all { it.isDigit() || it == ':' || it == '.' || it == '-' || it == ' ' }
+            if (main.isNotEmpty() && !isPureDigitsOrTime && lower !in sectionTagSet &&
+                !sectionTagSet.any { lower.startsWith("$it ") }
+            ) {
+                return line.copy(
+                    text = main,
+                    translation = inner,
+                    words = trimWordsToLength(line.words, main.length),
+                )
+            }
+        }
+
+        trailingParenTrans.matchEntire(raw)?.let { m ->
+            val main = m.groupValues[1].trim()
+            val inner = m.groupValues[2].trim()
+            if (main.isNotEmpty() && hasForeignScript(main, minLatin = 3) && isChineseTranslationCandidate(inner)) {
+                return line.copy(
+                    text = main,
+                    translation = inner,
+                    words = trimWordsToLength(line.words, main.length),
+                )
+            }
+        }
+
+        inlineSlashTrans.matchEntire(raw)?.let { m ->
+            val left = m.groupValues[1].trim()
+            val right = m.groupValues[2].trim()
+            if (left.isNotEmpty() && hasForeignScript(left, minLatin = 4) && isChineseTranslationCandidate(right)) {
+                return line.copy(
+                    text = left,
+                    translation = right,
+                    words = trimWordsToLength(line.words, left.length),
+                )
+            }
+        }
+
+        return line
+    }
+
     fun parse(raw: String, translation: String = "", romanization: String = ""): List<LyricLine> {
         val original = groupLines(parseLines(raw))
         return alignLrcOverlay(
@@ -133,7 +227,7 @@ object Lyrics {
             romanizationLrc = romanization,
             applyTranslation = true,
             applyRomanization = true,
-        )
+        ).map(::extractInlineTranslation)
     }
 
     /**
@@ -242,7 +336,7 @@ object Lyrics {
             romanizationLrc = romanization,
             applyTranslation = needsTopTranslation,
             applyRomanization = needsTopRomanization,
-        )
+        ).map(::extractInlineTranslation)
     }
 
     private fun parseFiniteMs(raw: Any?): Long? = when (raw) {

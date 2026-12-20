@@ -7,8 +7,8 @@ import tv.prism.ui.playback.playbackStatusGlyph
 class PlayerStatusGlyphTest {
 
     @Test
-    fun `status glyph matches current playback state`() {
-        assertEquals("play", playbackStatusGlyph(paused = false))
-        assertEquals("pause", playbackStatusGlyph(paused = true))
+    fun `status glyph matches current playback action`() {
+        assertEquals("pause", playbackStatusGlyph(paused = false))
+        assertEquals("play", playbackStatusGlyph(paused = true))
     }
 }

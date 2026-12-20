@@ -2110,7 +2110,7 @@ private fun PlayerIcon(
     }
 }
 
-internal fun playbackStatusGlyph(paused: Boolean): String = if (paused) "pause" else "play"
+internal fun playbackStatusGlyph(paused: Boolean): String = if (paused) "play" else "pause"
 
 @Composable
 private fun PlayButton(playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) {
@@ -2662,7 +2662,7 @@ private fun Immersion(
 
         // Calm center status indicator: pure-icon translucent circle when paused/resuming
         // (pixel-locked at center) or glass text pill when skipping tracks (does not capture focus).
-        val activeHud = skipHud ?: if (paused) ("pause" to "") else stateHud
+        val activeHud = skipHud ?: if (paused) ("play" to "") else stateHud
         var lastHud by remember { mutableStateOf<Pair<String, String>?>(null) }
         if (activeHud != null) lastHud = activeHud
         AnimatedVisibility(
@@ -3139,7 +3139,7 @@ private fun AmbientGallery(
             }
 
             // Calm center pause / resume emblem or track-skip glass pill.
-            val activeHud = skipHud ?: if (paused) ("pause" to "") else stateHud
+            val activeHud = skipHud ?: if (paused) ("play" to "") else stateHud
             var lastHud by remember { mutableStateOf<Pair<String, String>?>(null) }
             if (activeHud != null) lastHud = activeHud
             AnimatedVisibility(
