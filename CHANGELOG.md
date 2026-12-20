@@ -8,6 +8,12 @@
 - **Float32 高精度 PCM DSP 路径**：扩展 `AuraAudioProcessor` 支持 8/16/24/32-bit（含大端变体）与 Float32 线性 PCM 输入并在双精度滤波器后输出 `PCM_FLOAT`；通过 `Float32DspAudioSink` + `AudioProcessingPipeline(TrimmingAudioProcessor, AuraAudioProcessor)` 解决 Media3 `DefaultAudioSink` 的 16-bit 截断与旁路冲突（设备不支持 Float32 时显式回退 PCM 16-bit 并在诊断页如实标注）。
 - **eARC / Atmos / TrueHD / DTS-HD / DTS:X 能力矩阵与 4 层诊断**：新增 `AudioRouteCapabilities` 区分 `HDMI eARC` 与标准 `HDMI ARC` 并综合 API 33+ DirectProfiles 与设备 AudioProfiles 生成能力矩阵；在 `SignalFacts`、电视工作台与手机诊断中严格分 4 层展示【1. 源格式】【2. 解码格式】【3. 应用输出】【4. 终端实际输入】。
 - **TCL Q10L Pro 遥控焦点与路由切换稳定性**：为 `AuraLibrary`、`AuraAudioPanel`、`AuraEqEditor` 纵向列表接入单次 `rememberEdgeBringIntoViewSpec(12.dp)` 对齐并以 `ChoicePopup` 替代横向多芯片焦距行；使用 `AudioManager.AudioDeviceCallback`、`AudioTrack.OnRoutingChangedListener` 与 450 ms 防抖 `RouteSwitchCoordinator` 取代高频轮询。
+- **杜比全景声稳定性与 2GB 内存电视优化**：优化防爆音、防卡顿播放路径与白瓷 4K 轻量渲染路径，减轻封面取色内存与 CPU 开销。
+- **播放页自适应杜比角标与精简规格**：封面左上角支持随封面色自适应变色的杜比全景声角标，精简音频规格显示（码率 / 声道 / 源码直通），并支持双语翻译歌词。
+- **首页「飞牛漫游」与飞牛曲库深度同步**：新增首页「飞牛漫游」无限续播、飞牛收藏与歌单深度同步，并修复「常听排行」加载与空态提示。
+- **遥控焦点与动效修复**：修复从播放页返回后的方向键丢焦问题与播放/暂停状态图标反转问题，并优化整体动效表现。
+- **手机遥控封面与 Apple Music 风格「唱片」页**：手机端播放页补充封面展示，新增随封面色自适应变色的 Apple Music 风格「唱片」页（含同步歌词、实时音频规格与自适应杜比角标）。
+- **直连 GitHub 更新与隐私清理**：移除应用内邮箱反馈入口，仓库公开后支持直连 GitHub (`xieqiong111/aura-music`) 在应用内检查并下载更新。
 
 > [!IMPORTANT]
 > **设置位置微调**：「聚会点歌模式」开关现在统一放在顶栏右上角「手机遥控」的扫码弹窗里，不再在电视设置页和手机设置页重复出现，打开二维码顺手就能开关。
