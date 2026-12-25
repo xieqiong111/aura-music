@@ -1086,6 +1086,7 @@ internal fun SearchPage(
                     ),
                     SearchResultsFocus(
                         focus.list,
+                        focus.mini,
                         focus.results,
                         focus.more,
                         filterReturnAnchor,
@@ -1144,6 +1145,7 @@ internal data class SearchResultsState(
 
 internal data class SearchResultsFocus(
     val list: LazyListState,
+    val mini: FocusRequester,
     val entry: FocusAnchor,
     val more: FocusAnchor,
     val chip: FocusAnchor,
@@ -1364,8 +1366,13 @@ internal fun ColumnScope.SearchResults(
                                 .then(focus.rowLayout)
                                 .then(
                                     if (index == 0)
-                                        Modifier.focusProperties { upTo(focus.chip, focus.input) }
-                                    else Modifier
+                                        Modifier.focusProperties {
+                                            left = focus.mini
+                                            upTo(focus.chip, focus.input)
+                                        }
+                                    else Modifier.focusProperties {
+                                        left = focus.mini
+                                    }
                                 )
                                 .then(
                                     focus.stepRows(index, 1, results.size) { i ->

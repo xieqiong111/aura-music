@@ -73,6 +73,7 @@ internal fun SettingsPage(
     sections: List<String>,
     settingsScroll: ScrollState,
     navFocus: FocusRequester,
+    miniFocus: FocusRequester,
     sectionFocus: Map<String, FocusAnchor>,
     sectionEntryFocus: Map<String, FocusAnchor>,
     selectSection: (String) -> Unit,
@@ -162,6 +163,7 @@ internal fun SettingsPage(
                                     if (section == sectionName && entry.attached)
                                         right = entry.requester
                                     if (index == 0) up = navFocus
+                                    if (index == sections.lastIndex) down = miniFocus
                                 }
                                 /* An unselected section's content isn't on
                                 screen yet: Right would find no candidate

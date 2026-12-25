@@ -985,6 +985,7 @@ internal fun LibraryPage(
                             selectedPlaylist == null && !libraryManage
                         },
                     header = focus.header,
+                    miniFocus = focus.mini,
                     trackFocus = focus.trackFor,
                     onFocus = focus.onFocused,
                     registerTrack = focus.registerTrack,
@@ -1015,6 +1016,7 @@ internal fun ColumnScope.LibraryTrackList(
     entry: FocusAnchor,
     tab: FocusAnchor?,
     header: FocusAnchor,
+    miniFocus: FocusRequester,
     trackFocus: (String) -> FocusRequester,
     onFocus: (FocusRequester) -> Unit,
     registerTrack: (Song, FocusRequester) -> Unit,
@@ -1051,13 +1053,18 @@ internal fun ColumnScope.LibraryTrackList(
                     modifier =
                         (if (index == 0)
                                 Modifier.focusAnchor(entry).focusProperties {
+                                    left = miniFocus
+                                    if (index == songs.lastIndex) down = miniFocus
                                     when {
                                         filterInput != null -> upTo(filterInput)
                                         tab != null -> upTo(tab)
                                         else -> upTo(header)
                                     }
                                 }
-                            else Modifier.focusRequester(rowFocus))
+                            else Modifier.focusRequester(rowFocus).focusProperties {
+                                left = miniFocus
+                                if (index == songs.lastIndex) down = miniFocus
+                            })
                             /* 迷你条按上回到离开时的那一行，而不是页首 tab。 */
                             .onFocusChanged { if (it.isFocused) onFocus(rowFocus) },
                     current = currentSongKey == song.key,

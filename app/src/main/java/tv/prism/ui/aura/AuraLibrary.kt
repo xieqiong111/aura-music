@@ -74,6 +74,7 @@ internal fun fnTrackQualityTag(source: JSONObject?): String? {
 internal fun MainActivity.AuraLibraryPage(
     modifier: Modifier, section: String, destination: FnDestination?,
     consumed: () -> Unit, open: (String) -> Unit,
+    miniFocus: FocusRequester,
     onOpenPlayerOrigin: (FocusRequester) -> Unit = {},
     onRegisterFocusRestorer: ((suspend () -> Boolean)?) -> Unit = {},
     onOpenRadioMenu: () -> Unit = {},
@@ -195,9 +196,8 @@ internal fun MainActivity.AuraLibraryPage(
         form = false
         problem = ""
     }
-    BackHandler(enabled = !playerOpen && !connecting && (target != null || playlistConfirm || manage || history.size > 1)) {
+    BackHandler(enabled = !playerOpen && !connecting && (target != null || playlistConfirm || history.size > 1)) {
         when {
-            manage -> open("plugins")
             playlistConfirm -> playlistConfirm = false
             target != null -> target = null
             else -> { history = history.dropLast(1); restore = top }
@@ -252,9 +252,6 @@ internal fun MainActivity.AuraLibraryPage(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(loc, manage, server) { listState.scrollToItem(0) }
     var lastFocused by remember(server, section, loc) { mutableStateOf<Pair<FocusRequester, Int>?>(null) }
-    val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
-    BackHandler(enabled = !playerOpen && !connecting && !manage && target == null &&
-        !playlistConfirm && history.size == 1 && scrolled) { restore = top }
     LaunchedEffect(restore, connecting, manage) {
         val anchor = restore ?: return@LaunchedEffect
         if (anchor == top && !connecting) listState.scrollToItem(0)
@@ -452,9 +449,12 @@ internal fun MainActivity.AuraLibraryPage(
                                 }
                             }
                             Input(search, { search = it }, "歌曲、专辑、歌手或歌单",
-                                modifier.width((this@BoxWithConstraints.maxWidth * .44f).coerceAtMost(480.dp)).focusAnchor(top).keepFocusVisible(),
+                                modifier.width((this@BoxWithConstraints.maxWidth * .44f).coerceAtMost(480.dp)).focusAnchor(top).keepFocusVisible()
+                                    .then(if (!loading && tracks.isEmpty() && groups.isEmpty()) Modifier.focusProperties { down = miniFocus } else Modifier),
                                 manualKeyboard = true, onSubmit = submit)
-                            PrismAction("搜索", submit, enabled = search.isNotBlank(), icon = "search", primary = true)
+                            PrismAction("搜索", submit,
+                                modifier = if (!loading && tracks.isEmpty() && groups.isEmpty()) Modifier.focusProperties { down = miniFocus } else Modifier,
+                                enabled = search.isNotBlank(), icon = "search", primary = true)
                         } else {
                             if (inlinePlay && tracks.isNotEmpty()) {
                                 PrismAction(if (more) "播放已载入" else "全部播放", {
@@ -499,7 +499,7 @@ internal fun MainActivity.AuraLibraryPage(
                     { if (!busy) showCache = true }, Modifier.fillMaxWidth().focusRequester(cache)) }
                 item { PrismAction("清空目录缓存", {
                     op { withContext(Dispatchers.IO) { repo.clearCatalogCache(server) }; seq++ }
-                }, icon = "refresh") }
+                }, Modifier.focusProperties { down = miniFocus }, icon = "refresh") }
             } else {
                 if (showRoamCard) item(key = "fn:roam") {
                     val roamActive = ActiveQueue.radio && queue.getOrNull(queueIndex)?.pluginId == FnMusic.ID
@@ -523,8 +523,9 @@ internal fun MainActivity.AuraLibraryPage(
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         locations.forEach { item ->
                             val active = loc.kind == item.first
-                            PrismAction(item.second, { selectLocation(item) },
-                                if (active) Modifier.focusAnchor(activeCategory) else Modifier, active = active)
+                            val chipModifier = (if (active) Modifier.focusAnchor(activeCategory) else Modifier)
+                                .then(if (!loading && tracks.isEmpty() && groups.isEmpty() && loc.kind != FnKind.PLAYLISTS) Modifier.focusProperties { down = miniFocus } else Modifier)
+                            PrismAction(item.second, { selectLocation(item) }, chipModifier, active = active)
                         }
                     }
                 }
@@ -598,7 +599,9 @@ internal fun MainActivity.AuraLibraryPage(
                                 FnKind.PLAYLIST_TRACKS -> "歌单"
                                 FnKind.FOLDER_CONTENT -> "文件夹"
                                 else -> "流派"
-                            }, Modifier.weight(1f).focusRequester(cardOrigin).keepFocusVisible().onFocusChanged {
+                            }, Modifier.weight(1f).focusRequester(cardOrigin).keepFocusVisible()
+                                .then(if (!showSongs && index == shelves.lastIndex && !more && !pageFailed) Modifier.focusProperties { down = miniFocus } else Modifier)
+                                .onFocusChanged {
                                 if (it.isFocused) {
                                     lastFocused = cardOrigin to index
                                     if (!pageFailed && index == shelves.lastIndex) nextPage()
@@ -615,7 +618,11 @@ internal fun MainActivity.AuraLibraryPage(
                         lastFocused = origin to i
                         playQueue(tracks, i)
                     },
-                        modifier = Modifier.focusRequester(origin).keepFocusVisible(),
+                        modifier = Modifier.focusRequester(origin).keepFocusVisible()
+                            .focusProperties {
+                                left = miniFocus
+                                if (i == tracks.lastIndex && !more && !pageFailed) down = miniFocus
+                            },
                         favorite = remember(song, mutationSeq) { repo.isFavorite(song) }, highlight = loc.query, current = song.key == currentKey, showSource = false,
                         rowHeight = trackHeight, showDuration = porcelain4k && maxWidth >= 760.dp,
                         qualityTag = remember(song) { fnTrackQualityTag(song.data.optJSONObject("fnSource")) },
@@ -641,7 +648,7 @@ internal fun MainActivity.AuraLibraryPage(
                 if (!loading && (more || pageFailed)) item {
                     PrismAction(if (pageFailed) "读取失败，重试" else "加载下一页", {
                         if (pageFailed) retry++ else nextPage()
-                    })
+                    }, Modifier.focusProperties { down = miniFocus })
                 }
             }
         }

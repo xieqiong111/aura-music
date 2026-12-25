@@ -890,8 +890,11 @@ internal fun AccountFeedPage(
                                     .then(rowLayout)
                                     .then(
                                         if (index == 0) Modifier.focusProperties {
+                                            left = miniFocus
                                             upTo(playAllFocus, refreshFocus)
-                                        } else Modifier
+                                        } else Modifier.focusProperties {
+                                            left = miniFocus
+                                        }
                                     )
                                     .then(
                                         stepRows(index, 1, songs.size) { targetIdx ->

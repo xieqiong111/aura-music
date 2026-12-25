@@ -706,6 +706,7 @@ internal fun MainActivity.PrismApp() {
             listOf("fnmusic" to fnNav, "home" to homeFocus, "search" to searchFocus, "library" to libraryFocus, "discover" to discoverFocus, "plugins" to pluginsFocus)
         else fnTabs + ((if (page == "fnsettings") "fnsettings" else "plugins") to pluginsFocus)
         var navFocused by remember { mutableStateOf(false) }
+        var navRemoteFocused by remember { mutableStateOf(false) }
         var navPreviewPage by remember { mutableStateOf<String?>(null) }
         fun isTopNavPreview(): Boolean = navFocused && navPreviewPage == page
         var handoffSeq by remember { mutableLongStateOf(0L) }
@@ -1907,49 +1908,74 @@ internal fun MainActivity.PrismApp() {
                 discoverySession.chartSelection != null && page == "discover" -> closeChartDetail()
                 page == "plugins" && pluginActiveFeed != null -> closeAccountFeed(true)
                 page == "plugins" && configured != null -> closeConfig()
-                page != "fnmusic" -> {
-                    pendingSong = null; page = "fnmusic"
-                    /* The page body recomposes away and takes the focused node with it, so the
-                       remote is handed to the 首页 tab — Back must never strand focus nowhere. */
-                    if (shouldAutoFocus()) {
-                        pageScope.launch {
-                            withFrameNanos { }
-                            if (shouldAutoFocus()) focusActiveTab()
-                        }
-                    }
-                }
-                page == "home" && homeListState.firstVisibleItemIndex > 0 -> {
-                    pageScope.launch {
-                        if (!reduceMotion) homeListState.animateScrollToItem(0) else homeListState.scrollToItem(0)
-                        withFrameNanos { }
-                        if (shouldAutoFocus() && !entryFocus("home").requestIfAttached()) focusActiveTab()
-                    }
-                }
                 else -> {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (playing && now - exitArmedAt > 2_000) {
-                        exitArmedAt = now
-                        status = "再按一次返回键退出"
-                        return@BackHandler
+                    when (resolveRootBackAction(
+                        page = page,
+                        navOnActiveTab = navFocused && !navRemoteFocused,
+                        nowMs = now,
+                        exitArmedAtMs = exitArmedAt,
+                    )) {
+                        RootBackAction.FOCUS_ACTIVE_TAB -> {
+                            pendingSong = null
+                            navPreviewPage = null
+                            clearFocusHandoff()
+                            if (shouldAutoFocus()) {
+                                if (!runCatching { activeTabFocus().requestFocus() }.getOrDefault(false)) {
+                                    pageScope.launch {
+                                        repeat(4) {
+                                            withFrameNanos { }
+                                            if (shouldAutoFocus() && runCatching { activeTabFocus().requestFocus() }.getOrDefault(false)) return@launch
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        RootBackAction.RETURN_TO_SETTINGS -> {
+                            pendingSong = null
+                            page = "plugins"
+                            if (shouldAutoFocus()) {
+                                pageScope.launch {
+                                    withFrameNanos { }
+                                    if (shouldAutoFocus()) focusActiveTab()
+                                }
+                            }
+                        }
+                        RootBackAction.RETURN_TO_HOME -> {
+                            pendingSong = null
+                            page = "fnmusic"
+                            if (shouldAutoFocus()) {
+                                pageScope.launch {
+                                    withFrameNanos { }
+                                    if (shouldAutoFocus()) focusActiveTab()
+                                }
+                            }
+                        }
+                        RootBackAction.ARM_EXIT -> {
+                            exitArmedAt = now
+                            status = "再按一次返回键退出"
+                        }
+                        RootBackAction.EXIT -> {
+                            saveResume()
+                            exitingAfterResumeSave = true
+                            recovery?.ready?.cancel(); recovery = null
+                            resolving?.cancel(); streamSwap?.cancel()
+                            /* Back can arrive while the controller is still connecting; stopping only the
+                               connected instance would let the audio survive the exit. */
+                            val ready = controller
+                            if (ready != null) runCatching { resetStream(ready) }
+                            else connection?.let { pending ->
+                                ActiveQueue.attempt.clear()
+                                pending.addListener({
+                                    runCatching { pending.get() }.getOrNull()?.let { runCatching { it.stop(); it.clearMediaItems() } }
+                                }, ContextCompat.getMainExecutor(this@PrismApp))
+                            }
+                            queue = emptyList(); queueIndex = -1; playing = false; lyrics = emptyList(); loadedKey = ""; ActiveQueue.source = null
+                            playbackPhase = PlaybackPhase.Idle
+                            lyricCalibrationMs = 0L
+                            stopService(Intent(this@PrismApp, PlaybackService::class.java)); finish()
+                        }
                     }
-                    saveResume()
-                    exitingAfterResumeSave = true
-                    recovery?.ready?.cancel(); recovery = null
-                    resolving?.cancel(); streamSwap?.cancel()
-                    /* Back can arrive while the controller is still connecting; stopping only the
-                       connected instance would let the audio survive the exit. */
-                    val ready = controller
-                    if (ready != null) runCatching { resetStream(ready) }
-                    else connection?.let { pending ->
-                        ActiveQueue.attempt.clear()
-                        pending.addListener({
-                            runCatching { pending.get() }.getOrNull()?.let { runCatching { it.stop(); it.clearMediaItems() } }
-                        }, ContextCompat.getMainExecutor(this@PrismApp))
-                    }
-                    queue = emptyList(); queueIndex = -1; playing = false; lyrics = emptyList(); loadedKey = ""; ActiveQueue.source = null
-                    playbackPhase = PlaybackPhase.Idle
-                    lyricCalibrationMs = 0L
-                    stopService(Intent(this@PrismApp, PlaybackService::class.java)); finish()
                 }
             }
         }
@@ -2060,13 +2086,19 @@ internal fun MainActivity.PrismApp() {
                         }, onEnterPage = enterPage,
                         onNavFocusChanged = { focused ->
                             navFocused = focused
-                            if (!focused) navPreviewPage = null
+                            if (!focused) {
+                                navPreviewPage = null
+                                navRemoteFocused = false
+                            }
                         }, onOpenPhone = { openPhoneHub(origin = it) },
                         restoreHomeOnDown = homePlaylistOrigin != null,
+                        miniFocus = miniFocus,
+                        onRemoteFocusChanged = { navRemoteFocused = it },
                         onReenterBody = {
                             clearFocusHandoff()
                             navPreviewPage = null
                             pageScope.launch {
+                                if (page in fnPages && fnFocusRestorer.value?.invoke() == true) return@launch
                                 val remembered = when (page) {
                                     "home" -> homeFocusMemory.value
                                     "search" -> if (!searchSuggestionsVisible) searchFocusMemory.value?.first else null
@@ -2141,6 +2173,7 @@ internal fun MainActivity.PrismApp() {
                             "fnmusic", "fncatalog", "fnsearch", "fnmine", "fnsettings" -> AuraLibraryPage(
                                 Modifier.focusAnchor(fnEntry).focusProperties { up = navTabFocus }, page,
                                 fnDestination, { fnDestination = null }, { enterPage(it) },
+                                miniFocus = miniFocus,
                                 onOpenPlayerOrigin = { playerOrigin = page to it },
                                 onRegisterFocusRestorer = { fnFocusRestorer.value = it },
                                 onOpenRadioMenu = { radioMenuOpen = true })
@@ -2527,10 +2560,14 @@ internal fun MainActivity.PrismApp() {
                                                                 } else false
                                                             }
                                                             .focusProperties {
+                                                                left = miniFocus
                                                                 if (browseKind != "artist" && browseAlbums.isEmpty()) {
                                                                     up = if (detailHeaderFocus.attached) detailHeaderFocus.requester else navTabFocus
                                                                 }
-                                                            } else Modifier
+                                                            } else Modifier.focusProperties {
+                                                                left = miniFocus
+                                                                if (index == browseSongs.lastIndex && !showBrowseMore) down = miniFocus
+                                                            }
                                                     ),
                                                     current = queue.getOrNull(queueIndex)?.key == song.key,
                                                     qualityTag = qualityTagOf(song), showMv = song.pluginId in mvCapableIds,
@@ -2626,7 +2663,7 @@ internal fun MainActivity.PrismApp() {
                                             itemsIndexed(discoverySession.chartSongs) { index, song ->
                                             val rowFocus = if (index == 0) discoverEntryFocus.requester else trackFocus(song.key)
                                             detailCardFocus["song:${song.key}"] = rowFocus
-                                            PrismTrackRow(song, index, { playSingle(song) }, modifier = if (index == 0) Modifier.focusAnchor(discoverEntryFocus).focusProperties { if (detailHeaderFocus.attached) up = detailHeaderFocus.requester } else Modifier.focusRequester(rowFocus), current = queue.getOrNull(queueIndex)?.key == song.key, qualityTag = qualityTagOf(song), showMv = song.pluginId in mvCapableIds, favorite = song.key in chartFavoriteKeys, onFocus = { detailFocusMemory.value = rowFocus to index }, onLongPress = { trackMenu = TrackMenuTarget(song, originFocus = "song:${song.key}") })
+                                            PrismTrackRow(song, index, { playSingle(song) }, modifier = if (index == 0) Modifier.focusAnchor(discoverEntryFocus).focusProperties { left = miniFocus; if (detailHeaderFocus.attached) up = detailHeaderFocus.requester; if (index == discoverySession.chartSongs.lastIndex) down = miniFocus } else Modifier.focusRequester(rowFocus).focusProperties { left = miniFocus; if (index == discoverySession.chartSongs.lastIndex) down = miniFocus }, current = queue.getOrNull(queueIndex)?.key == song.key, qualityTag = qualityTagOf(song), showMv = song.pluginId in mvCapableIds, favorite = song.key in chartFavoriteKeys, onFocus = { detailFocusMemory.value = rowFocus to index }, onLongPress = { trackMenu = TrackMenuTarget(song, originFocus = "song:${song.key}") })
                                             }
                                         }
                                     }
@@ -3241,7 +3278,7 @@ internal fun MainActivity.PrismApp() {
                                         navFocus = navTabFocus,
                                     )
                                 } else SettingsPage(
-                                    settingsSection, settingsSections, settingsScroll, navTabFocus, sectionFocus, sectionEntryFocus,
+                                    settingsSection, settingsSections, settingsScroll, navTabFocus, miniFocus, sectionFocus, sectionEntryFocus,
                                     selectSection = { settingsViewModel.open(it) },
                                 ) { edgeToRail, entryUpScrollsBack, entryEdge ->
                                     when (settingsSection) {
@@ -3323,6 +3360,7 @@ internal fun MainActivity.PrismApp() {
                            has no results to return to. */
                         upTarget = if (page == "search" && hasSearchResults) searchResultsFocus else pageEntryFocus,
                         upMemory = bodyFocusMemory,
+                        onDownToNav = { focusActiveTab() },
                         /* The 发现 cards live in a list the bar is not part of: after a fast scroll
                            to the bottom the card has no node any more, so Up has to scroll its row
                            back before the remembered requester can take the remote. */

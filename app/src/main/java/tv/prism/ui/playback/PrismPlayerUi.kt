@@ -154,6 +154,7 @@ import coil.transform.Transformation
 import tv.prism.lyrics.LyricCue
 import tv.prism.library.Song
 import tv.prism.ui.LocalDeviceProfile
+import tv.prism.ui.miniPlayerShortcutHint
 import tv.prism.ui.widgets.ApplyPrismDialogWindow
 import tv.prism.ui.widgets.PrismDialog
 import tv.prism.ui.widgets.prismSafeDrawingPadding
@@ -4346,6 +4347,7 @@ fun PrismMiniPlayer(
     upTarget: FocusAnchor? = null,
     upMemory: MutableState<FocusRequester?>? = null,
     upRestore: (() -> Boolean)? = null,
+    onDownToNav: (() -> Unit)? = null,
     playbackSource: Song? = null,
     visible: Boolean = true,
     playbackMessage: String = "",
@@ -4369,11 +4371,17 @@ fun PrismMiniPlayer(
             val target = upMemory?.value
             if (target != null && runCatching { target.requestFocus() }.getOrDefault(false)) return@onPreviewKeyEvent true
         }
+        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown && onDownToNav != null) {
+            onDownToNav.invoke()
+            return@onPreviewKeyEvent true
+        }
         false
     }
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val showHint = maxWidth >= 760.dp
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.widthIn(max = if (showLyric) 520.dp else 300.dp).fillMaxWidth().height(48.dp)
+            Modifier.weight(1f, fill = false).widthIn(max = if (showLyric) 520.dp else 300.dp).fillMaxWidth().height(48.dp)
                 .graphicsLayer { translationY = -2.dp.toPx() * light }
                 .drawWithContent {
                     drawContent()
@@ -4440,6 +4448,18 @@ fun PrismMiniPlayer(
                 }
             }
             AuraProgress(progress = progress, height = 2.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp))
+        }
+        if (showHint) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                miniPlayerShortcutHint(focused, song != null),
+                color = c.muted.copy(alpha = if (focused) .82f else .56f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
         }
     }
 }

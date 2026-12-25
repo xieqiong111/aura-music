@@ -52,7 +52,9 @@ internal fun TopNavigation(
     onNavFocusChanged: (Boolean) -> Unit,
     onOpenPhone: (FocusRequester) -> Unit,
     restoreHomeOnDown: Boolean,
+    miniFocus: FocusRequester,
     onReenterBody: () -> Unit = {},
+    onRemoteFocusChanged: (Boolean) -> Unit = {},
     partyMode: Boolean = false,
 ) {
     val c = LocalPrismColors.current
@@ -104,7 +106,10 @@ internal fun TopNavigation(
                 if (it.isFocused) focusedTab = tab
                 else if (focusedTab == tab) focusedTab = null
             }
-            .focusProperties { pageEntryFocus?.takeIf { it.attached }?.let { down = it.requester } }
+            .focusProperties {
+                up = miniFocus
+                pageEntryFocus?.takeIf { it.attached }?.let { down = it.requester }
+            }
     }
 
     val tabScrollState = rememberScrollState()
@@ -130,10 +135,19 @@ internal fun TopNavigation(
         val compactRemote = maxWidth < 520.dp
         Row(Modifier.fillMaxWidth().onFocusChanged { state ->
                 navBarFocused = state.hasFocus
+                if (!state.hasFocus) {
+                    remotePillFocused = false
+                    onRemoteFocusChanged(false)
+                }
                 onNavFocusChanged(state.hasFocus)
             }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.key == Key.DirectionUp) {
+                    clearTabPreview()
+                    runCatching { miniFocus.requestFocus() }
+                    return@onPreviewKeyEvent true
+                }
                 if (event.key == Key.DirectionDown) {
                     if (!remotePillFocused) {
                         pendingTab?.let { commitPage(it); return@onPreviewKeyEvent true }
@@ -229,8 +243,14 @@ internal fun TopNavigation(
             Spacer(if (compact) Modifier.width(8.dp) else Modifier.weight(1f))
             AuraRemotePill(
                 Modifier.focusRequester(remotePillFocus)
-                    .onFocusChanged { remotePillFocused = it.isFocused }
-                    .focusProperties { pageEntryFocus?.takeIf { it.attached }?.let { down = it.requester } },
+                    .onFocusChanged {
+                        remotePillFocused = it.isFocused
+                        onRemoteFocusChanged(it.isFocused)
+                    }
+                    .focusProperties {
+                        up = miniFocus
+                        pageEntryFocus?.takeIf { it.attached }?.let { down = it.requester }
+                    },
                 partyMode = partyMode,
                 compact = compactRemote,
                 onClick = { onOpenPhone(remotePillFocus) },
