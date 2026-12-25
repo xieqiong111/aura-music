@@ -216,7 +216,24 @@ object Lyrics {
             }
         }
 
-        return line
+        return line.copy(
+            additionalLines = line.additionalLines.map(::unwrapBracketedTranslation),
+            translation = line.translation?.let(::unwrapBracketedTranslation),
+        )
+    }
+
+    private val wrappedBracketTrans = Regex("""^[\[【]([^\[\]【】]{2,})[\]】]$""")
+
+    private fun unwrapBracketedTranslation(text: String): String {
+        val trimmed = text.trim()
+        val match = wrappedBracketTrans.matchEntire(trimmed) ?: return text
+        val inner = match.groupValues[1].trim()
+        val lower = inner.lowercase()
+        val isPureDigitsOrTime = inner.all { it.isDigit() || it == ':' || it == '.' || it == '-' || it == ' ' }
+        if (isPureDigitsOrTime || lower in sectionTagSet || sectionTagSet.any { lower.startsWith("$it ") }) {
+            return text
+        }
+        return inner
     }
 
     fun parse(raw: String, translation: String = "", romanization: String = ""): List<LyricLine> {

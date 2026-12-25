@@ -150,5 +150,48 @@ class LyricTranslationTest {
         assertEquals("Hello world", trimmed.text)
         assertEquals("你好世界", trimmed.translation)
         assertEquals(2, trimmed.words?.size)
+
+        // timedLines payload path also extracts inline translation
+        val payload = LyricPayload(
+            text = "",
+            source = "LRCLIB",
+            sourceId = LyricSources.LRCLIB,
+            timedLines = listOf(timed),
+        )
+        assertEquals("你好世界", payload.lines().single().translation)
+
+        // Wrapped bracket translation in additionalLines is unwrapped cleanly
+        val wrapped = LyricLine(
+            timeMs = 10_000L,
+            text = "そうやって決めたのに",
+            additionalLines = listOf("[明明都已就此下定决心]"),
+        )
+        assertEquals(listOf("明明都已就此下定决心"), Lyrics.extractInlineTranslation(wrapped).supportingLines)
+    }
+
+    @Test
+    fun `translation button feedback messages cover all states`() {
+        assertEquals(
+            "翻译歌词 · 已关闭",
+            tv.prism.ui.playback.translationFeedbackMessage(enabled = false, hasSubLyrics = true, translating = false, neteaseEnabled = true),
+        )
+        assertEquals(
+            "翻译歌词 · 已开启",
+            tv.prism.ui.playback.translationFeedbackMessage(enabled = true, hasSubLyrics = true, translating = false, neteaseEnabled = false),
+        )
+        assertEquals(
+            "翻译歌词 · 已开启，正在匹配译文…",
+            tv.prism.ui.playback.translationFeedbackMessage(enabled = true, hasSubLyrics = false, translating = true, neteaseEnabled = true),
+        )
+        assertTrue(
+            tv.prism.ui.playback.translationFeedbackMessage(enabled = true, hasSubLyrics = false, translating = false, neteaseEnabled = false)
+                .contains("网易云补译"),
+        )
+        assertEquals(
+            "翻译歌词 · 已开启（当前曲目暂无可用译文）",
+            tv.prism.ui.playback.translationFeedbackMessage(enabled = true, hasSubLyrics = false, translating = false, neteaseEnabled = true),
+        )
+        assertEquals("翻译歌词 · 已匹配并显示译文", tv.prism.ui.playback.translationFinishMessage(hasSubLyrics = true))
+        assertEquals("翻译歌词 · 未找到该曲目的译文", tv.prism.ui.playback.translationFinishMessage(hasSubLyrics = false))
     }
 }

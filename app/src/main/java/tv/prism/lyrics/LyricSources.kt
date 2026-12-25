@@ -24,7 +24,7 @@ internal data class LyricPayload(
     val romanization: String = "",
 ) {
     val hasContent: Boolean get() = text.isNotBlank() || !timedLines.isNullOrEmpty()
-    fun lines() = timedLines ?: Lyrics.parse(text, translation, romanization)
+    fun lines() = timedLines?.map(Lyrics::extractInlineTranslation) ?: Lyrics.parse(text, translation, romanization)
 }
 
 internal sealed interface LyricLookup {

@@ -27,6 +27,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -840,6 +842,38 @@ internal fun PrismPlayer(
     val galleryFocus = remember { FocusRequester() }
     var topControl by remember { mutableStateOf("immersive") }
     val l2Focus = remember { FocusRequester() }
+    var toggleFeedbackToken by remember { mutableIntStateOf(0) }
+    var toggleFeedback by remember { mutableStateOf<Triple<Int, String, Boolean>?>(null) }
+    var wasTranslating by remember { mutableStateOf(false) }
+    fun showToggleFeedback(message: String, isActive: Boolean) {
+        toggleFeedbackToken++
+        toggleFeedback = Triple(toggleFeedbackToken, message, isActive)
+    }
+    LaunchedEffect(toggleFeedback?.first) {
+        if (toggleFeedback != null) {
+            delay(2_600L)
+            toggleFeedback = null
+        }
+    }
+    LaunchedEffect(lyricTranslating, hasSubLyrics, subLyrics) {
+        if (wasTranslating && !lyricTranslating && subLyrics) {
+            showToggleFeedback(translationFinishMessage(hasSubLyrics), isActive = hasSubLyrics)
+        }
+        wasTranslating = lyricTranslating
+    }
+    LaunchedEffect(topControl, subLyrics, hasSubLyrics, lyricTranslating, lyricNetease, showLyrics) {
+        when (topControl) {
+            "translate" -> hint = when {
+                lyricTranslating -> "翻译歌词 · 正在匹配译文…"
+                hasSubLyrics && subLyrics -> "翻译歌词 · 已显示，按确定隐藏"
+                hasSubLyrics -> "翻译歌词 · 已隐藏，按确定显示"
+                subLyrics && !lyricNetease -> "翻译歌词 · 已开启（当前曲目暂无译文，可在 ⋯ → 歌词 开启网易云补译）"
+                subLyrics -> "翻译歌词 · 已开启（当前曲目暂无译文）"
+                else -> "翻译歌词 · 已关闭，按确定开启"
+            }
+            "lyrics" -> hint = if (showLyrics) "歌词 · 已开启，按确定关闭" else "歌词 · 已关闭，按确定开启"
+        }
+    }
 
     // Use 60fps playhead only when word-by-word karaoke or lyric waiting dots are on screen;
     // throttle to 200ms in AmbientGallery or idle views to save TV CPU & Binder wakeups.
@@ -1384,7 +1418,16 @@ internal fun PrismPlayer(
             PlayerIcon(
                 "lyric",
                 if (showLyrics) "关闭歌词" else "开启歌词",
-                { interaction++; onShowLyrics(!showLyrics) },
+                {
+                    val next = !showLyrics
+                    interaction++
+                    onShowLyrics(next)
+                    hint = if (next) "歌词 · 已开启，按确定关闭" else "歌词 · 已关闭，按确定开启"
+                    showToggleFeedback(
+                        if (next) "播放页歌词 · 已开启" else "播放页歌词 · 已关闭，仅展示大封面",
+                        isActive = next,
+                    )
+                },
                 Modifier.focusRequester(lyricsFocus).then(rememberControl(lyricsFocus)).then(controlFocus)
                     .focusProperties {
                         down = railFocus
@@ -1402,7 +1445,14 @@ internal fun PrismPlayer(
             PlayerIcon(
                 "layers",
                 if (subLyrics) "隐藏翻译歌词" else "显示翻译歌词",
-                { interaction++; onSubLyrics(!subLyrics) },
+                {
+                    val next = !subLyrics
+                    interaction++
+                    onSubLyrics(next)
+                    val matching = next && !hasSubLyrics && lyricNetease
+                    hint = translationFeedbackMessage(next, hasSubLyrics, matching, lyricNetease)
+                    showToggleFeedback(hint, isActive = next)
+                },
                 Modifier.focusRequester(translateFocus).then(rememberControl(translateFocus)).then(controlFocus)
                     .focusProperties {
                         down = railFocus
@@ -1792,6 +1842,38 @@ internal fun PrismPlayer(
             )
         }
 
+        // Dedicated non-focusable feedback pill for top-bar toggles (e.g. 译 / 词).
+        var lastToggleFeedback by remember { mutableStateOf<Triple<Int, String, Boolean>?>(null) }
+        if (toggleFeedback != null) lastToggleFeedback = toggleFeedback
+        AnimatedVisibility(
+            visible = toggleFeedback != null && !fullVisual && !menuOpen,
+            enter = fadeIn(tween(if (motion) 150 else 0)) + slideInVertically(tween(if (motion) 180 else 0)) { -it / 3 },
+            exit = fadeOut(tween(if (motion) 200 else 0)) + slideOutVertically(tween(if (motion) 180 else 0)) { -it / 3 },
+            modifier = Modifier.align(Alignment.TopCenter)
+                .then(topChromeInsets)
+                .padding(top = effPadTop + (if (deviceProfile.touchFirst) 56.dp else 52.dp), start = 24.dp, end = 24.dp)
+                .focusProperties { canFocus = false },
+        ) {
+            val shown = toggleFeedback ?: lastToggleFeedback ?: return@AnimatedVisibility
+            val dotColor = if (shown.third) c.accent else c.muted.copy(alpha = .75f)
+            Row(
+                Modifier.playbackHudGlassSurface(RoundedCornerShape(50), c, LocalAuraVisualTier.current)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                Text(
+                    shown.second,
+                    color = c.foreground.copy(alpha = .94f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
         if (menuOpen) {
             PlayerMenu(
                 song = song,
@@ -2020,6 +2102,13 @@ private fun PlayerIcon(
     }
     /* The gold hairline has to sit a step darker on porcelain or it disappears into the paper. */
     val idleAlpha = if (c.isLight) .42f else .15f
+    val bgColor = when {
+        active && c.isLight -> c.accent.copy(alpha = if (focused) .28f else .16f)
+        active -> c.accent.copy(alpha = if (focused) .34f else .20f)
+        else -> c.accent.copy(alpha = .14f * focusAmt)
+    }
+    val borderAlpha = if (active) maxOf(.68f, idleAlpha + (1f - idleAlpha) * focusAmt)
+        else idleAlpha + (1f - idleAlpha) * focusAmt
     Box(
         modifier.size(size)
             .then(if (!enabled) Modifier.focusProperties { canFocus = false } else Modifier)
@@ -2059,8 +2148,8 @@ private fun PlayerIcon(
                 scaleY = total
             }
             .clip(CircleShape)
-            .background(c.accent.copy(alpha = .16f * focusAmt))
-            .border((1f + focusAmt).dp, c.accent.copy(alpha = idleAlpha + (1f - idleAlpha) * focusAmt), CircleShape)
+            .background(bgColor)
+            .border((1f + focusAmt).dp, c.accent.copy(alpha = borderAlpha), CircleShape)
             .then(
                 if (enabled) {
                     Modifier.hoverable(hoverInteraction)
@@ -2091,10 +2180,20 @@ private fun PlayerIcon(
             /* Two letters read as "this is a video", which a screen-with-a-play glyph does not
                at 20dp — it reads as "fullscreen" next to the real fullscreen mark. The disc and
                the focus ring are shared with the icon buttons so the row stays one rhythm. */
-            Text(text, color = lerp(c.muted, c.accent, focusAmt), fontSize = 11.5f.sp,
-                fontWeight = FontWeight.Medium, letterSpacing = .9.sp, maxLines = 1)
+            val labelColor = if (active) c.accent else lerp(c.muted.copy(alpha = .68f), c.foreground, focusAmt)
+            Text(text, color = labelColor, fontSize = 11.5f.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, letterSpacing = .9.sp, maxLines = 1)
+            if (active) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(c.accent),
+                )
+            }
         } else {
-            val glyphColor = if (icon == "heartFilled") c.accent else lerp(c.muted, c.accent, focusAmt)
+            val glyphColor = if (icon == "heartFilled" || active) c.accent else lerp(c.muted, c.accent, focusAmt)
             val glyphModifier = Modifier.size(if (icon.startsWith("heart")) 19.dp else 20.dp).let { base ->
                 if (icon.startsWith("heart")) {
                     base.graphicsLayer {
@@ -2109,6 +2208,22 @@ private fun PlayerIcon(
         }
     }
 }
+
+internal fun translationFeedbackMessage(
+    enabled: Boolean,
+    hasSubLyrics: Boolean,
+    translating: Boolean,
+    neteaseEnabled: Boolean,
+): String = when {
+    !enabled -> "翻译歌词 · 已关闭"
+    hasSubLyrics -> "翻译歌词 · 已开启"
+    translating -> "翻译歌词 · 已开启，正在匹配译文…"
+    !neteaseEnabled -> "翻译歌词 · 已开启（当前曲目无译文，可在 ⋯→歌词 开启网易云补译）"
+    else -> "翻译歌词 · 已开启（当前曲目暂无可用译文）"
+}
+
+internal fun translationFinishMessage(hasSubLyrics: Boolean): String =
+    if (hasSubLyrics) "翻译歌词 · 已匹配并显示译文" else "翻译歌词 · 未找到该曲目的译文"
 
 internal fun playbackStatusGlyph(paused: Boolean): String = if (paused) "play" else "pause"
 

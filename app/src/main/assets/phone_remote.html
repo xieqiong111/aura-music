@@ -3825,6 +3825,7 @@
     var html = "";
     if (spec) html += '<p class="meta" style="margin-bottom:8px">输出规格：' + esc(spec) + '</p>';
     html += '<button class="sheet-option" data-am-act="playerLyrics"><span>电视播放页歌词</span><small>' + (state.playerLyrics === false ? "已关闭" : "已开启") + '</small></button>';
+    html += '<button class="sheet-option" data-am-act="subLyrics"><span>翻译歌词</span><small>' + (state.subLyrics === false ? "已关闭" : "已开启") + '</small></button>';
     html += '<button class="sheet-option" data-am-act="immersionZoom"><span>放大沉浸式</span><small>' + (state.immersionZoom ? "已开启" : "已关闭") + '</small></button>';
     html += '<button class="sheet-option" data-am-act="quality"><span>音源档位</span><small>' + esc(state.qualityLabel || qualityName(state.quality || "standard")) + '</small></button>';
     html += '<button class="sheet-option" data-am-act="mode"><span>播放模式</span><small>' + esc(modeShort[state.mode] || "顺序") + '</small></button>';
@@ -4013,6 +4014,16 @@
         else if (act === "playerLyrics"){
           var nextLyrics = state && state.playerLyrics === false;
           send("preference", JSON.stringify({key:"playerLyrics", value:String(nextLyrics)}), function(){ closeSheet(); poll(); toast(nextLyrics ? "已开启电视播放页歌词" : "已关闭电视播放页歌词"); });
+        }
+        else if (act === "subLyrics"){
+          var nextSub = state && state.subLyrics === false;
+          send("preference", JSON.stringify({key:"subLyrics", value:String(nextSub)}), function(){
+            if (state) state.subLyrics = nextSub;
+            if (amLyricsData.length) renderAmLyricsList();
+            closeSheet();
+            poll();
+            toast(nextSub ? "已开启翻译歌词" : "已关闭翻译歌词");
+          });
         }
         else if (act === "immersionZoom"){
           var nextZoom = !(state && state.immersionZoom);
