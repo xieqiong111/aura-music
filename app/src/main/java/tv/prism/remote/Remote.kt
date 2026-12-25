@@ -1268,6 +1268,8 @@ internal class PhoneRemoteSnapshot {
         partyMode: Boolean = false,
         playerLyrics: Boolean = true, immersionZoom: Boolean = false,
         fnConnected: Boolean = false,
+        githubProxy: String = "",
+        githubProxySummary: String = "",
     ) {
         json.put("preferredQuality", preferredQuality)
             .put("hideHeading", hideHeading)
@@ -1278,6 +1280,8 @@ internal class PhoneRemoteSnapshot {
             .put("playerLyrics", playerLyrics)
             .put("immersionZoom", immersionZoom)
             .put("fnConnected", fnConnected)
+            .put("githubProxy", githubProxy)
+            .put("githubProxySummary", githubProxySummary)
             .put("theme", theme)
             .put("reduceMotion", reduceMotion)
             .put("oledPixelShift", oledPixelShift)

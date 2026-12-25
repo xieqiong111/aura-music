@@ -49,6 +49,11 @@ class AppUpdatesTest {
                 .put("browser_download_url", "https://github.com/shellvon/prismaura-tv/releases/download/v0.13.1/Aura-Music.apk")
         }
         assertTrue(runCatching { AppUpdates.parseRelease(foreign, "GitHub", "xieqiong111/aura-music") }.isFailure)
+        assertTrue(runCatching { AppUpdates.parseRelease(foreign, "GitHub 代理", "xieqiong111/aura-music") }.isFailure)
+
+        val proxied = AppUpdates.parseRelease(valid, "GitHub 代理", "xieqiong111/aura-music")
+        assertEquals("v0.13.1", proxied.tag)
+        assertEquals("GitHub 代理", proxied.source)
 
         val versionedBodyHash = JSONObject()
             .put("tag_name", "v0.13.2")

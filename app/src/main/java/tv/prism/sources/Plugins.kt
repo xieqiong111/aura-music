@@ -50,6 +50,9 @@ import tv.prism.library.backupObject
 import tv.prism.library.readBackupFile
 import tv.prism.library.replaceBackupFile
 import tv.prism.library.Song
+import tv.prism.updates.GitHubProxy
+import tv.prism.updates.GitHubProxyConfig
+import tv.prism.updates.GitHubProxyStore
 import tv.prism.updates.compareVersions
 import tv.prism.playback.MediaCacheTtl
 import tv.prism.playback.MediaSourceCache
@@ -792,7 +795,10 @@ class Plugins(private val context: Context, val client: PluginClient) {
 
     private suspend fun download(url: String, limit: Int): String = withContext(Dispatchers.IO) {
         try {
-            http.newCall(Request.Builder().url(url).header("User-Agent", "PrismTV/1.0").build()).execute().use { response ->
+            val proxyConfig = if (GitHubProxy.isGitHubUrl(url)) GitHubProxyStore.readConfig(context) else GitHubProxyConfig.Direct
+            val requestUrl = GitHubProxy.rewriteUrl(url, proxyConfig)
+            val client = GitHubProxy.applyToClient(http, proxyConfig)
+            client.newCall(Request.Builder().url(requestUrl).header("User-Agent", "PrismTV/1.0").build()).execute().use { response ->
                 check(response.isSuccessful) { "HTTP ${response.code}" }
                 val body = response.body ?: error("空响应")
                 require(body.contentLength() <= limit) { "文件过大（上限 ${limit / 1024} KiB）" }

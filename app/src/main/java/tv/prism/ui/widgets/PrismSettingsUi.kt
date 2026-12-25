@@ -318,6 +318,7 @@ internal fun AppUpdateDialog(
     state: AppUpdateState, fallbackPage: String,
     onCheck: () -> Unit, onDownload: () -> Unit, onInstall: () -> Unit,
     onCancel: () -> Unit, onSkip: () -> Unit, onDismiss: () -> Unit,
+    onOpenProxy: (() -> Unit)? = null,
 ) {
     val c = LocalPrismColors.current
     val focus = remember { FocusRequester() }
@@ -399,9 +400,79 @@ internal fun AppUpdateDialog(
                     if (!state.busy) {
                         PrismAction("稍后", onDismiss, toNotes)
                         if (release != null) PrismAction("跳过此版本", onSkip, toNotes)
+                        if (onOpenProxy != null) PrismAction("代理设置", onOpenProxy, toNotes)
                         PrismAction("手机下载", { showQr = true }, toNotes, icon = "qr")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GitHubProxyDialog(
+    currentProxy: String,
+    onSave: (String) -> String?,
+    onPhoneFill: (draft: String, onReturn: () -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalPrismColors.current
+    var draft by remember(currentProxy) { mutableStateOf(currentProxy) }
+    var error by remember { mutableStateOf("") }
+    val inputFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { inputFocus.requestFocus() }
+    }
+    fun submit(value: String) {
+        val message = onSave(value)
+        if (message == null) onDismiss() else error = message
+    }
+    PrismDialog(onDismissRequest = onDismiss) {
+        ApplyPrismDialogWindow()
+        val reveal by rememberPrismDialogReveal()
+        val shape = RoundedCornerShape(20.dp)
+        Column(
+            Modifier.padding(horizontal = 16.dp).widthIn(max = 660.dp).fillMaxWidth()
+                .prismDialogMotion(reveal)
+                .prismOpticalSurface(shape, c, isDialog = true)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("GitHub 代理服务器", color = c.foreground, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                    Text("仅用于检查/下载更新与 GitHub 音源，不影响飞牛 NAS", color = c.muted, fontSize = 12.sp)
+                }
+                AuraIconButton("close", "关闭", onDismiss)
+            }
+            Input(
+                value = draft,
+                onChange = { draft = it; error = "" },
+                hint = "http://192.168.1.2:7890 / socks5://... / https://反代/",
+                modifier = Modifier.fillMaxWidth().focusRequester(inputFocus).focusProperties { down = saveFocus },
+                manualKeyboard = true,
+                onSubmit = { submit(draft) },
+            )
+            Text(
+                "支持 HTTP（http://IP:端口）、SOCKS5（socks5://IP:端口）或 HTTPS 加速反代（https://域名/）；留空为直连。",
+                color = c.muted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+            if (error.isNotBlank()) {
+                Text(error, color = c.danger, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PrismAction("保存", { submit(draft) }, Modifier.focusRequester(saveFocus).focusProperties { up = inputFocus }, primary = true)
+                PrismAction("扫码手机填", {
+                    onPhoneFill(draft) { runCatching { inputFocus.requestFocus() } }
+                }, icon = "qr")
+                if (currentProxy.isNotBlank()) {
+                    PrismAction("恢复直连", { submit("") })
+                }
+                PrismAction("取消", onDismiss)
             }
         }
     }

@@ -195,6 +195,8 @@ import tv.prism.ui.playback.MvPlayer
 import tv.prism.ui.widgets.PrismActionMenu
 import tv.prism.ui.widgets.PrismMenuAction
 import tv.prism.ui.widgets.AppUpdateDialog
+import tv.prism.ui.widgets.GitHubProxyDialog
+import tv.prism.updates.GitHubProxy
 import tv.prism.ui.widgets.PrismMenuSection
 import tv.prism.ui.widgets.PlatformIcon
 import tv.prism.ui.widgets.auraFocus
@@ -359,6 +361,8 @@ internal fun MainActivity.PrismApp() {
         val libraryBatchConfirmFocus = remember { FocusAnchor() }
         /* Long-press on a tab opens the list-level menu (play all / import / manage):
            toolbar actions stay reachable without crossing five tabs. */
+        var githubProxyDialogOpen by remember { mutableStateOf(false) }
+        var githubProxyOrigin by remember { mutableStateOf<FocusRequester?>(null) }
         var libraryListMenu by remember { mutableStateOf(false) }
         val settingsSection = settingsUi.section
         var homePlaylistOrigin by remember { mutableStateOf<HomePlaylistOrigin?>(null) }
@@ -724,6 +728,7 @@ internal fun MainActivity.PrismApp() {
         fun activeTabFocus(): FocusRequester =
             navTabs.firstOrNull { it.first == page }?.second ?: homeFocus
         val navTabFocus = activeTabFocus()
+        RestoreFocusAfterDialog(githubProxyDialogOpen, githubProxyOrigin, navTabFocus)
         fun focusActiveTab() {
             activeTabFocus().requestFocus()
         }
@@ -3305,6 +3310,10 @@ internal fun MainActivity.PrismApp() {
                                             updateOrigin = bodyFocusMemory.value?.let { page to it }
                                             checkAppUpdates()
                                         }, appUpdates::setRemind,
+                                        onConfigureGithubProxy = {
+                                            githubProxyOrigin = bodyFocusMemory.value
+                                            githubProxyDialogOpen = true
+                                        },
                                         clearCache = ::clearCache,
                                         onBackup = { openPhoneHub("settings", bodyFocusMemory.value) },
                                     )
@@ -3754,7 +3763,40 @@ internal fun MainActivity.PrismApp() {
                     appUpdates.skip()
                     updateDialogOpen = false
                 },
-                onDismiss = { updateDialogOpen = false })
+                onDismiss = { updateDialogOpen = false },
+                onOpenProxy = {
+                    updateDialogOpen = false
+                    githubProxyOrigin = bodyFocusMemory.value
+                    githubProxyDialogOpen = true
+                })
+            if (githubProxyDialogOpen) GitHubProxyDialog(
+                currentProxy = GitHubProxy.safeEditableValue(updateState.githubProxy),
+                onSave = { raw ->
+                    runCatching {
+                        val saved = appUpdates.setGithubProxy(raw)
+                        status = if (saved.isBlank()) "已恢复直连 GitHub" else "已保存 GitHub 代理"
+                        null
+                    }.getOrElse { it.message ?: "代理地址无效" }
+                },
+                onPhoneFill = { draft, onReturn ->
+                    phoneSessions.openForm(
+                        listOf("proxy" to "GitHub 代理地址"),
+                        mapOf("proxy" to draft),
+                        title = "填写 GitHub 代理地址",
+                        message = "支持 http://IP:端口、socks5://IP:端口 或 https://反代域名/，留空恢复直连。",
+                        onReturn = onReturn,
+                    ) { values ->
+                        runCatching {
+                            val saved = appUpdates.setGithubProxy(values["proxy"].orEmpty())
+                            status = if (saved.isBlank()) "已恢复直连 GitHub" else "已保存 GitHub 代理"
+                            githubProxyDialogOpen = false
+                        }.onFailure {
+                            status = it.message ?: "代理地址无效"
+                        }
+                    }
+                },
+                onDismiss = { githubProxyDialogOpen = false },
+            )
             var subjectHint by remember(resolvingSubject) { mutableStateOf(false) }
             LaunchedEffect(resolvingSubject) {
                 if (resolvingSubject.isNotEmpty()) { delay(400); subjectHint = true }

@@ -66,6 +66,7 @@ import tv.prism.ui.widgets.rememberEdgeBringIntoViewSpec
 import tv.prism.ui.widgets.rememberFocus
 import tv.prism.ui.widgets.requestIfAttached
 import tv.prism.updates.AppUpdateState
+import tv.prism.updates.GitHubProxy
 
 @Composable
 internal fun SettingsPage(
@@ -218,6 +219,7 @@ internal fun AboutSettings(
     bodyFocusMemory: MutableState<FocusRequester?>,
     checkAppUpdates: () -> Unit,
     onReminder: (Boolean) -> Unit,
+    onConfigureGithubProxy: () -> Unit = {},
     clearCache: () -> Unit,
     onBackup: () -> Unit,
 ) {
@@ -289,6 +291,20 @@ internal fun AboutSettings(
             onReminder,
             edgeToRail.rememberFocus(bodyFocusMemory),
         )
+        SettingsDivider()
+        SettingsRow(
+            "GitHub 代理服务器",
+            GitHubProxy.displaySummary(updateState.githubProxy),
+            modifier = edgeToRail.rememberFocus(bodyFocusMemory),
+            onActivate = onConfigureGithubProxy,
+        ) {
+            SettingsButton(
+                if (updateState.githubProxy.isBlank()) "设置" else "修改",
+                onConfigureGithubProxy,
+                icon = "link",
+                passive = true,
+            )
+        }
         SettingsDivider()
         Text(
             "显示诊断：$windowLabel$displayDiagnostics",

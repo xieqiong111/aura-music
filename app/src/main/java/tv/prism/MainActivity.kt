@@ -3629,6 +3629,9 @@ class MainActivity : ComponentActivity() {
                 lyricFontLevel = value
                 getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("lyric_font_level", value).apply()
             }
+            "githubProxy" -> {
+                appUpdates.setGithubProxy(value)
+            }
             "lyricLrclib", "lyricKugou", "lyricNetease" -> {
                 val enabled = value.toBooleanStrictOrNull() ?: error("开关值无效")
                 val preference = when (key) {
@@ -3891,6 +3894,8 @@ class MainActivity : ComponentActivity() {
                 playerIdleAction = playerIdleAction, partyMode = partyMode,
                 playerLyrics = showPlayerLyrics, immersionZoom = immersionZoom,
                 fnConnected = tv.prism.fn.FnMusic.get(this@MainActivity).activeId != null,
+                githubProxy = if (partyMode) "" else tv.prism.updates.GitHubProxy.safeEditableValue(appUpdates.state.value.githubProxy),
+                githubProxySummary = if (partyMode) "" else tv.prism.updates.GitHubProxy.displaySummary(appUpdates.state.value.githubProxy),
             )
             sources(plugins, importTarget, importCapableCount, pluginReplacements.firstOrNull(), partyMode = partyMode)
             if (partyMode) {

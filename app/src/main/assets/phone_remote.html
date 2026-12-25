@@ -1428,6 +1428,17 @@
       </section>
 
       <section class="card">
+        <p class="eyebrow">GitHub 代理</p>
+        <p class="meta" id="github-proxy-summary">未设置（直连 GitHub）</p>
+        <input id="github-proxy-input" type="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.2:7890 / socks5://... / https://反代/">
+        <div class="nav" style="grid-template-columns:1fr 1fr;margin-top:8px">
+          <button type="button" id="github-proxy-save">保存代理</button>
+          <button type="button" id="github-proxy-clear">恢复直连</button>
+        </div>
+        <p class="meta">支持 HTTP、SOCKS5 代理或 HTTPS 加速反代；仅用于 GitHub 更新与 GitHub 音源，不影响飞牛 NAS。</p>
+      </section>
+
+      <section class="card">
         <p class="eyebrow">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10.5h14V9M10 13h4"/></svg>
           备份与恢复
@@ -1530,7 +1541,7 @@
   var sample = {songKey:"demo-track",hasCover:true,previewCover:sampleCover,album:"午后录音",partyMode:false,playbackPhase:"Ready",playbackMessage:"",advancing:true,seekable:true,hideHeading:true,lyricLrclib:false,lyricKugou:false,lyricNetease:false,hasMv:true,mvActive:false,mvTitle:"",mvArtist:"",mvQuality:"",mvLoop:false,mvSpeed:1,mvFill:false,mvCanPrev:false,mvCanNext:false,mvStatus:"",title:"Shiranai Monogatari",artist:"supercell",source:"飞牛音乐",playing:true,position:72000,duration:341000,
     streamSpec:"768 kbps · 5.1 声道 · 源码直通",audioPrimary:"Dolby Atmos",dolbyBadge:"Dolby Atmos",streamBadges:["Dolby Atmos","768 kbps","5.1 声道","源码直通"],
     quality:"high",preferredQuality:"high",qualityLabel:"无损",theme:"gold",mode:"sequential",miniLyrics:false,playerLyrics:true,immersionZoom:false,fnConnected:true,queueSize:12,queueIndex:3,favorite:true,
-    radioActive:false,personalRadarActive:false,personalRadarSource:"",personalRadarLoading:false,autoSourceFallback:false,reduceMotion:false,oledPixelShift:true,playerIdleEnabled:false,playerIdleMinutes:5,playerIdleAction:"gallery",lyricFontLevel:"标准",subLyrics:true,pluginWorkerLimit:0,homeShelves:[],
+    radioActive:false,personalRadarActive:false,personalRadarSource:"",personalRadarLoading:false,autoSourceFallback:false,reduceMotion:false,oledPixelShift:true,playerIdleEnabled:false,playerIdleMinutes:5,playerIdleAction:"gallery",lyricFontLevel:"标准",subLyrics:true,pluginWorkerLimit:0,homeShelves:[],githubProxy:"",githubProxySummary:"",
     status:"正在播放：客厅练习曲",page:"home",playerOpen:false,online:true,
     searchType:"music",searchTypeOptions:[{id:"music",label:"歌曲"},{id:"artist",label:"歌手"},{id:"album",label:"专辑"},{id:"sheet",label:"歌单"}],
     searchSources:[],
@@ -2128,6 +2139,12 @@
     if (s.lyricKugou) enabledFallbacks.push("酷狗");
     if (s.lyricNetease) enabledFallbacks.push("网易云");
     $("lyric-fallback-summary").textContent = enabledFallbacks.length ? "已选 " + enabledFallbacks.length + " 项" : "未启用";
+    var proxySummary = $("github-proxy-summary");
+    if (proxySummary) proxySummary.textContent = s.githubProxySummary || "未设置（直连 GitHub）";
+    var proxyInput = $("github-proxy-input");
+    if (proxyInput && document.activeElement !== proxyInput && Object.prototype.hasOwnProperty.call(s, "githubProxy")) {
+      proxyInput.value = s.githubProxy || "";
+    }
     var shelves = s.homeShelves || [];
     var signature = JSON.stringify(shelves.map(function(shelf){ return [shelf.id, shelf.name]; }));
     if (signature !== shelvesSignature){
@@ -4256,6 +4273,43 @@
       input.blur();
     });
   });
+
+  function saveGithubProxy(value){
+    var saveBtn = $("github-proxy-save"), clearBtn = $("github-proxy-clear");
+    if (preview){
+      if (state){
+        state.githubProxy = value;
+        state.githubProxySummary = value ? ("预览代理 · " + value) : "未设置（直连 GitHub）";
+        renderPreferences(state);
+      }
+      toast(value ? "预览模式：已模拟保存代理" : "预览模式：已恢复直连");
+      return;
+    }
+    if (saveBtn) saveBtn.disabled = true;
+    if (clearBtn) clearBtn.disabled = true;
+    send("preference", JSON.stringify({key:"githubProxy", value:value}), function(ok, err){
+      if (saveBtn) saveBtn.disabled = false;
+      if (clearBtn) clearBtn.disabled = false;
+      if (ok){
+        if ($("github-proxy-input")) $("github-proxy-input").blur();
+        toast(value ? "已保存 GitHub 代理" : "已恢复直连 GitHub");
+        poll();
+      } else {
+        toast((err && err.message) ? err.message : "代理地址无效或保存失败");
+      }
+    });
+  }
+  if ($("github-proxy-save")){
+    $("github-proxy-save").addEventListener("click", function(){
+      var input = $("github-proxy-input");
+      saveGithubProxy(input ? input.value.trim() : "");
+    });
+  }
+  if ($("github-proxy-clear")){
+    $("github-proxy-clear").addEventListener("click", function(){
+      saveGithubProxy("");
+    });
+  }
 
   function backupName(){
     var d = new Date();
