@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -252,75 +253,77 @@ internal fun SettingsButton(
         .tvClickable(onClick = onClick)
     ) {
         Box(
-            Modifier.fillMaxWidth().height(86.dp).background(colors.background).drawBehind {
+            Modifier.fillMaxWidth().height(86.dp).background(colors.background).drawWithCache {
                 if (colors.isGlass) {
-                    drawRect(
-                        Brush.linearGradient(
-                            0f to Color(0xFF09111E),
-                            .52f to Color(0xFF0D1B30),
-                            1f to Color(0xFF0A1424),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        ),
+                    val baseBrush = Brush.linearGradient(
+                        0f to Color(0xFF09111E),
+                        .52f to Color(0xFF0D1B30),
+                        1f to Color(0xFF0A1424),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
                     )
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color(0xFF5BC8FF).copy(alpha = .38f), Color.Transparent),
-                            center = Offset(size.width * .22f, size.height * .20f),
-                            radius = size.width * .56f,
-                        ),
-                        radius = size.width * .56f,
-                        center = Offset(size.width * .22f, size.height * .20f),
+                    val cyanCenter = Offset(size.width * .22f, size.height * .20f)
+                    val cyanRadius = size.width * .56f
+                    val cyanBrush = Brush.radialGradient(
+                        listOf(Color(0xFF5BC8FF).copy(alpha = .38f), Color.Transparent),
+                        center = cyanCenter,
+                        radius = cyanRadius,
                     )
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color(0xFF8B7CFF).copy(alpha = .30f), Color.Transparent),
-                            center = Offset(size.width * .80f, size.height * .78f),
-                            radius = size.width * .54f,
-                        ),
-                        radius = size.width * .54f,
-                        center = Offset(size.width * .80f, size.height * .78f),
+                    val violetCenter = Offset(size.width * .80f, size.height * .78f)
+                    val violetRadius = size.width * .54f
+                    val violetBrush = Brush.radialGradient(
+                        listOf(Color(0xFF8B7CFF).copy(alpha = .30f), Color.Transparent),
+                        center = violetCenter,
+                        radius = violetRadius,
                     )
                     val cardPadX = size.width * .18f
                     val cardPadY = size.height * .18f
                     val cardSize = Size(size.width - cardPadX * 2f, size.height - cardPadY * 2f)
+                    val cardTopLeft = Offset(cardPadX, cardPadY)
                     val cardRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = .13f),
-                        topLeft = Offset(cardPadX, cardPadY),
-                        size = cardSize,
-                        cornerRadius = cardRadius,
+                    val cardRimBrush = Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = .66f), Color(0xFF7DD3FC).copy(alpha = .24f), Color.White.copy(alpha = .36f)),
+                        start = cardTopLeft,
+                        end = Offset(cardPadX + cardSize.width, cardPadY + cardSize.height),
                     )
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = .66f), Color(0xFF7DD3FC).copy(alpha = .24f), Color.White.copy(alpha = .36f)),
-                            start = Offset(cardPadX, cardPadY),
-                            end = Offset(cardPadX + cardSize.width, cardPadY + cardSize.height),
-                        ),
-                        topLeft = Offset(cardPadX, cardPadY),
-                        size = cardSize,
-                        cornerRadius = cardRadius,
-                        style = Stroke(1.dp.toPx()),
-                    )
+                    val cardRimStroke = Stroke(1.dp.toPx())
+                    onDrawBehind {
+                        drawRect(baseBrush)
+                        drawCircle(cyanBrush, radius = cyanRadius, center = cyanCenter)
+                        drawCircle(violetBrush, radius = violetRadius, center = violetCenter)
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = .13f),
+                            topLeft = cardTopLeft,
+                            size = cardSize,
+                            cornerRadius = cardRadius,
+                        )
+                        drawRoundRect(
+                            brush = cardRimBrush,
+                            topLeft = cardTopLeft,
+                            size = cardSize,
+                            cornerRadius = cardRadius,
+                            style = cardRimStroke,
+                        )
+                    }
                 } else {
-                    drawRect(
-                        Brush.linearGradient(
-                            0f to colors.glow.copy(alpha = .24f),
-                            .45f to colors.glow.copy(alpha = .06f),
-                            1f to Color.Transparent,
-                            start = Offset.Zero,
-                            end = Offset(size.width * .84f, size.height),
-                        ),
+                    val glowBrush = Brush.linearGradient(
+                        0f to colors.glow.copy(alpha = .24f),
+                        .45f to colors.glow.copy(alpha = .06f),
+                        1f to Color.Transparent,
+                        start = Offset.Zero,
+                        end = Offset(size.width * .84f, size.height),
                     )
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(colors.glow.copy(alpha = .16f), Color.Transparent),
-                            center = center,
-                            radius = size.minDimension * .46f,
-                        ),
-                        radius = size.minDimension * .46f,
-                        center = center,
+                    val glowRadius = size.minDimension * .46f
+                    val glowCenter = Offset(size.width / 2f, size.height / 2f)
+                    val radialBrush = Brush.radialGradient(
+                        listOf(colors.glow.copy(alpha = .16f), Color.Transparent),
+                        center = glowCenter,
+                        radius = glowRadius,
                     )
+                    onDrawBehind {
+                        drawRect(glowBrush)
+                        drawCircle(radialBrush, radius = glowRadius, center = glowCenter)
+                    }
                 }
             },
         ) {

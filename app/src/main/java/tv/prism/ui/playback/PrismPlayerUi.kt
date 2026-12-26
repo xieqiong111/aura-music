@@ -4468,28 +4468,36 @@ fun PrismMiniPlayer(
         Box(
             Modifier.weight(1f, fill = false).widthIn(max = if (showLyric) 520.dp else 300.dp).fillMaxWidth().height(48.dp)
                 .graphicsLayer { translationY = -2.dp.toPx() * lightState.value }
-                .drawWithContent {
-                    drawContent()
-                    val light = lightState.value
-                    if (light <= 0f) return@drawWithContent
+                .drawWithCache {
                     val stroke = if (c.isLight) 2.dp.toPx() else 1.dp.toPx()
-                    drawRoundRect(
-                        c.accent.copy(alpha = if (c.isLight) light else .5f * light),
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = CornerRadius(size.height / 2f), style = Stroke(stroke),
-                    )
-                    /* Focus is light, not a border: three fading rings outside the shape read
-                       as the capsule warming up rather than being outlined. */
-                    for (k in 1..3) {
-                        val pad = 2.dp.toPx() * k
+                    val strokeStyle = Stroke(stroke)
+                    val ringStyle = Stroke(2.dp.toPx())
+                    val ringCorner = CornerRadius(size.height / 2f)
+                    val strokeSize = Size(size.width - stroke, size.height - stroke)
+                    val pads = FloatArray(3) { i -> 2.dp.toPx() * (i + 1) }
+                    onDrawWithContent {
+                        drawContent()
+                        val light = lightState.value
+                        if (light <= 0f) return@onDrawWithContent
                         drawRoundRect(
-                            c.accent.copy(alpha = .07f * light / k),
-                            topLeft = Offset(-pad, -pad),
-                            size = Size(size.width + pad * 2, size.height + pad * 2),
-                            cornerRadius = CornerRadius(size.height / 2f + pad),
-                            style = Stroke(2.dp.toPx()),
+                            c.accent.copy(alpha = if (c.isLight) light else .5f * light),
+                            topLeft = Offset(stroke / 2f, stroke / 2f),
+                            size = strokeSize,
+                            cornerRadius = ringCorner,
+                            style = strokeStyle,
                         )
+                        /* Focus is light, not a border: three fading rings outside the shape read
+                           as the capsule warming up rather than being outlined. */
+                        for (k in 1..3) {
+                            val pad = pads[k - 1]
+                            drawRoundRect(
+                                c.accent.copy(alpha = .07f * light / k),
+                                topLeft = Offset(-pad, -pad),
+                                size = Size(size.width + pad * 2, size.height + pad * 2),
+                                cornerRadius = CornerRadius(ringCorner.x + pad),
+                                style = ringStyle,
+                            )
+                        }
                     }
                 }
                 .focusRequester(openFocus).then(toPageEntry)
@@ -4500,24 +4508,38 @@ fun PrismMiniPlayer(
                 .clip(shape)
                 .then(
                     if (c.isGlass) {
-                        Modifier
-                            .background(c.panel.copy(alpha = .58f))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = .16f), Color.Transparent),
+                        Modifier.drawWithCache {
+                            val rimPx = 1.dp.toPx()
+                            val rimHalf = rimPx / 2f
+                            val capsuleCorner = CornerRadius(size.height / 2f)
+                            val rimSize = Size(
+                                (size.width - rimPx).coerceAtLeast(0f),
+                                (size.height - rimPx).coerceAtLeast(0f),
+                            )
+                            val rimStroke = Stroke(rimPx)
+                            val glassFill = Brush.verticalGradient(
+                                0f to lerp(c.panel, Color.White, .20f).copy(alpha = .68f),
+                                .55f to c.panel.copy(alpha = .58f),
+                                1f to lerp(c.panel, Color(0xFF93C5FD), .08f).copy(alpha = .60f),
+                            )
+                            val glassRim = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = .48f),
+                                    Color.White.copy(alpha = .15f),
+                                    Color.White.copy(alpha = .30f),
                                 ),
                             )
-                            .border(
-                                1.dp,
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = .48f),
-                                        Color.White.copy(alpha = .15f),
-                                        Color.White.copy(alpha = .30f),
-                                    ),
-                                ),
-                                shape,
-                            )
+                            onDrawBehind {
+                                drawRoundRect(glassFill, cornerRadius = capsuleCorner)
+                                drawRoundRect(
+                                    glassRim,
+                                    topLeft = Offset(rimHalf, rimHalf),
+                                    size = rimSize,
+                                    cornerRadius = capsuleCorner,
+                                    style = rimStroke,
+                                )
+                            }
+                        }
                     } else {
                         Modifier
                             .background(c.panel.copy(alpha = .97f))

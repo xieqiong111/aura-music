@@ -219,7 +219,8 @@ internal fun ApplyPrismDialogWindow(
     val view = LocalView.current
     val tier = LocalAuraVisualTier.current
     val isTv = LocalDeviceProfile.current.isTv
-    val enableBlur = allowBlur && tier == AuraVisualTier.Rich && Build.VERSION.SDK_INT >= 31
+    val enableBlur = allowBlur && tier == AuraVisualTier.Rich && Build.VERSION.SDK_INT >= 31 &&
+        !LocalDeviceProfile.current.uhdWindow
     DisposableEffect(view, dimAmount, blurRadius, enableBlur, isTv) {
         val window = (view.parent as? DialogWindowProvider)?.window
         val original = window?.attributes?.let { WindowManager.LayoutParams().apply { copyFrom(it) } }
@@ -279,6 +280,17 @@ internal fun Modifier.prismDialogMotion(progress: State<Float>): Modifier = grap
     scaleY = s
 }
 
+private val PillShape = RoundedCornerShape(50)
+private val GlassRimBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = .44f), Color.White.copy(alpha = .15f), Color.White.copy(alpha = .28f)),
+)
+private val GlassHighlightRimBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = .56f), Color.White.copy(alpha = .18f), Color.White.copy(alpha = .32f)),
+)
+private val GlassSubtleRimBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = .42f), Color.White.copy(alpha = .14f), Color.White.copy(alpha = .26f)),
+)
+
 @Composable
 internal fun Modifier.prismOpticalSurface(
     shape: RoundedCornerShape,
@@ -294,10 +306,31 @@ internal fun Modifier.prismOpticalSurface(
             val isLight = c.isLight
             val isGlass = c.isGlass
             val baseColor = when {
-                isGlass -> c.panel.copy(alpha = if (isDialog) .72f else .46f)
                 isDialog && tier == AuraVisualTier.Rich -> c.panel.copy(alpha = if (isLight) .94f else .92f)
                 else -> c.panel
             }
+            val glassFillBrush = if (isGlass) {
+                val baseAlpha = if (isDialog) .72f else .46f
+                val topGlass = lerp(c.panel, Color.White, .22f).copy(alpha = (baseAlpha + .12f).coerceAtMost(.88f))
+                val midGlass = c.panel.copy(alpha = baseAlpha)
+                if (tier == AuraVisualTier.Lite) {
+                    Brush.linearGradient(
+                        0f to topGlass,
+                        1f to midGlass,
+                        start = Offset.Zero,
+                        end = Offset(size.width * .9f, size.height),
+                    )
+                } else {
+                    val lowGlass = lerp(c.panel, Color(0xFF93C5FD), .10f).copy(alpha = (baseAlpha + .04f).coerceAtMost(.82f))
+                    Brush.linearGradient(
+                        0f to topGlass,
+                        .52f to midGlass,
+                        1f to lowGlass,
+                        start = Offset.Zero,
+                        end = Offset(size.width * .9f, size.height),
+                    )
+                }
+            } else null
             val washBrush = if (washColor != null) {
                 val alpha = if (isLight) .12f else .17f
                 Brush.radialGradient(
@@ -306,16 +339,7 @@ internal fun Modifier.prismOpticalSurface(
                     radius = (size.maxDimension * .58f).coerceAtLeast(1f),
                 )
             } else null
-            val sheenBrush = if (isGlass) {
-                Brush.linearGradient(
-                    0f to Color.White.copy(alpha = .20f),
-                    .38f to Color.White.copy(alpha = .06f),
-                    .75f to Color.Transparent,
-                    1f to Color(0xFF93C5FD).copy(alpha = .07f),
-                    start = Offset.Zero,
-                    end = Offset(size.width * .9f, size.height),
-                )
-            } else {
+            val sheenBrush = if (isGlass) null else {
                 Brush.verticalGradient(
                     colors = listOf(
                         Color.White.copy(alpha = if (isLight) .32f else .038f),
@@ -345,20 +369,25 @@ internal fun Modifier.prismOpticalSurface(
                     1f to bottomTint.copy(alpha = if (isLight) .95f else .45f),
                 )
             }
+            val strokeStyle = Stroke(strokePx)
+            val rectSize = Size(
+                (size.width - strokePx).coerceAtLeast(0f),
+                (size.height - strokePx).coerceAtLeast(0f),
+            )
             onDrawBehind {
-                drawRect(baseColor)
+                if (glassFillBrush != null) {
+                    drawRect(glassFillBrush)
+                } else {
+                    drawRect(baseColor)
+                }
                 if (washBrush != null) drawRect(washBrush)
-                drawRect(sheenBrush)
-                val rectSize = Size(
-                    (size.width - strokePx).coerceAtLeast(0f),
-                    (size.height - strokePx).coerceAtLeast(0f),
-                )
+                if (sheenBrush != null) drawRect(sheenBrush)
                 drawRoundRect(
                     brush = borderBrush,
                     topLeft = Offset(half, half),
                     size = rectSize,
                     cornerRadius = CornerRadius(radiusPx),
-                    style = Stroke(strokePx),
+                    style = strokeStyle,
                 )
             }
         }
@@ -1081,12 +1110,16 @@ fun prismColors(theme: String): PrismColors = when (theme) {
    falls back into black. A flat fill reads as decoration; a directional falloff reads as
    lighting, which is the whole premise of 一道光照进房间. */
 private object RoomBackdropCache {
-    private val cache = object : LinkedHashMap<PrismColors, ImageBitmap>(2, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PrismColors, ImageBitmap>?) = size > 2
+    private val cache = object : LinkedHashMap<String, ImageBitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 4
     }
 
+    private fun cacheKey(c: PrismColors): String =
+        if (c.isGlass) "glass" else "${c.background.toArgb()}:${c.glow.toArgb()}:${c.isLight}"
+
     @Synchronized fun getOrCreate(c: PrismColors): ImageBitmap {
-        cache[c]?.let { return it }
+        val key = cacheKey(c)
+        cache[key]?.let { return it }
         val width = 192
         val height = 108
         val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
@@ -1121,7 +1154,7 @@ private object RoomBackdropCache {
             drawGlassBloom(.82f, .20f, .58f, 0xFF4F74F8.toInt(), .24f)
             drawGlassBloom(.26f, .86f, .56f, 0xFF8B7CFF.toInt(), .18f)
             drawGlassBloom(.80f, .84f, .52f, 0xFF38BDF8.toInt(), .16f)
-            return bitmap.asImageBitmap().also { cache[c] = it }
+            return bitmap.asImageBitmap().also { cache[key] = it }
         }
 
         val keyColors = if (c.isLight) {
@@ -1163,7 +1196,7 @@ private object RoomBackdropCache {
         )
         canvas.drawRect(0f, h * .52f, w, h, paint)
 
-        return bitmap.asImageBitmap().also { cache[c] = it }
+        return bitmap.asImageBitmap().also { cache[key] = it }
     }
 }
 
@@ -1177,7 +1210,7 @@ private object RoomBackdropCache {
         Box(Modifier.fillMaxSize().background(paper), content = content)
         return
     }
-    val backdrop = remember(c) { RoomBackdropCache.getOrCreate(c) }
+    val backdrop = remember(c.isGlass, c.background, c.glow, c.isLight) { RoomBackdropCache.getOrCreate(c) }
     Box(Modifier.fillMaxSize().drawBehind {
         val dst = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
         drawImage(backdrop, dstSize = dst, filterQuality = FilterQuality.Medium)
@@ -1202,24 +1235,14 @@ private object RoomBackdropCache {
     onClick: () -> Unit,
 ) {
     val c = LocalPrismColors.current
-    val shape = RoundedCornerShape(50)
+    val shape = PillShape
     val label = if (partyMode) "聚会点歌" else "手机遥控"
     Row(modifier.height(30.dp).auraFocus(shape, 1f)
         .clip(shape)
         .then(
             if (c.isGlass) {
                 Modifier
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = .42f),
-                                Color.White.copy(alpha = .14f),
-                                Color.White.copy(alpha = .26f),
-                            ),
-                        ),
-                        shape,
-                    )
+                    .border(1.dp, GlassSubtleRimBrush, shape)
                     .background(if (partyMode) c.accent.copy(alpha = .18f) else Color.White.copy(alpha = .10f))
             } else {
                 Modifier
@@ -1260,24 +1283,18 @@ private object RoomBackdropCache {
         else -> c.foreground
     }
     Box(modifier.heightIn(min = 42.dp)
-        .then(if (enabled) Modifier.auraFocus(RoundedCornerShape(50), scale = 1f,
+        .then(if (enabled) Modifier.auraFocus(PillShape, scale = 1f,
             ring = if (destructive) c.danger else if (primary) c.foreground else null) else Modifier)
         .alpha(if (enabled) 1f else if (c.isLight) .56f else .42f)
-        .clip(RoundedCornerShape(50))
+        .clip(PillShape)
         .then(when {
             c.isGlass && !primary && !destructive -> Modifier.border(
                 1.dp,
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (highlighted) .55f else .44f),
-                        Color.White.copy(alpha = .16f),
-                        Color.White.copy(alpha = .28f),
-                    ),
-                ),
-                RoundedCornerShape(50),
+                if (highlighted) GlassHighlightRimBrush else GlassRimBrush,
+                PillShape,
             )
-            highlighted -> Modifier.border(1.dp, c.accent.copy(alpha = if (c.isLight) .55f else .38f), RoundedCornerShape(50))
-            !primary && !destructive -> Modifier.border(1.dp, c.line, RoundedCornerShape(50))
+            highlighted -> Modifier.border(1.dp, c.accent.copy(alpha = if (c.isLight) .55f else .38f), PillShape)
+            !primary && !destructive -> Modifier.border(1.dp, c.line, PillShape)
             else -> Modifier
         })
         .background(when {
