@@ -109,7 +109,7 @@ internal fun MainActivity.PlaylistPickerPanel(song: Song, libraryState: LibraryS
     var editingName by remember { mutableStateOf(false) }
 
     val shape = RoundedCornerShape(20.dp)
-    val reveal by rememberPrismDialogReveal()
+    val reveal = rememberPrismDialogReveal()
     BoxWithConstraints(Modifier.fillMaxSize().padding(top = if (editingName) 12.dp else 0.dp),
         contentAlignment = if (editingName) Alignment.TopCenter else Alignment.Center) {
         Column(Modifier.padding(horizontal = 16.dp).widthIn(max = 600.dp).fillMaxWidth().heightIn(max = (maxHeight - 24.dp).coerceAtLeast(220.dp)).focusGroup()
@@ -259,7 +259,7 @@ internal fun MainActivity.RenamePlaylistPanel(
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val lifted = editing || imeVisible
     val shape = RoundedCornerShape(20.dp)
-    val reveal by rememberPrismDialogReveal()
+    val reveal = rememberPrismDialogReveal()
     BoxWithConstraints(Modifier.fillMaxSize().padding(top = if (lifted) 12.dp else 0.dp),
         contentAlignment = if (lifted) Alignment.TopCenter else Alignment.Center) {
         val renameRevealSpec = rememberEdgeBringIntoViewSpec(12.dp)
@@ -434,7 +434,7 @@ internal fun MainActivity.FnPlaylistPickerPanel(song: Song, onDismiss: () -> Uni
     }
 
     val shape = RoundedCornerShape(20.dp)
-    val reveal by rememberPrismDialogReveal()
+    val reveal = rememberPrismDialogReveal()
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             Modifier.padding(horizontal = 16.dp).widthIn(max = 600.dp).fillMaxWidth()

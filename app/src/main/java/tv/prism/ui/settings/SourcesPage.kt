@@ -236,7 +236,7 @@ internal fun SourcesPage(
         if (ui.adding)
             PrismDialog(onDismissRequest = { closeAddSource() }) {
                 ApplyPrismDialogWindow()
-                val reveal by rememberPrismDialogReveal()
+                val reveal = rememberPrismDialogReveal()
                 val context = LocalContext.current
                 val motion = LocalAuraMotion.current
                 val qrPixels = with(LocalDensity.current) { 184.dp.roundToPx() }

@@ -73,10 +73,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
@@ -363,6 +369,83 @@ internal fun deriveCoverBackdropPalette(
     )
 }
 
+internal fun backdropMeshCacheKey(
+    palette: CoverBackdropPalette,
+    centerX: Float,
+    centerY: Float,
+    isLight: Boolean,
+): String {
+    val cx = (centerX * 100f).roundToInt()
+    val cy = (centerY * 100f).roundToInt()
+    return "${palette.c1.toArgb()}:${palette.c2.toArgb()}:${palette.c3.toArgb()}:${palette.c4.toArgb()}:$cx:$cy:$isLight"
+}
+
+internal fun lyricTopFadeBucket(topFade: Float, maxFade: Float, steps: Int = 8): Int {
+    if (maxFade <= 0f || steps <= 0) return 0
+    return ((topFade / maxFade).coerceIn(0f, 1f) * steps).roundToInt().coerceIn(0, steps)
+}
+
+private object BackdropBitmapCache {
+    private val map = object : LinkedHashMap<String, ImageBitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 4
+    }
+
+    @Synchronized fun get(key: String): ImageBitmap? = map[key]
+    @Synchronized fun put(key: String, bitmap: ImageBitmap) { map[key] = bitmap }
+}
+
+private fun renderBackdropMeshBitmap(
+    palette: CoverBackdropPalette,
+    centerX: Float,
+    centerY: Float,
+    isLight: Boolean,
+    width: Int = 192,
+    height: Int = 108,
+): ImageBitmap {
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG)
+
+    paint.shader = android.graphics.LinearGradient(
+        0f, 0f, w, h,
+        intArrayOf(palette.c2.toArgb(), palette.c3.toArgb()),
+        null,
+        android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+
+    val positions = FloatArray(8) { i -> if (i < 7) i / 6.5f else 1f }
+    fun drawCornerGlow(color: Color, alpha: Float, cx: Float, cy: Float, radius: Float) {
+        val colors = IntArray(8) { i ->
+            if (i < 7) {
+                val f = i / 6.5f
+                color.copy(alpha = (alpha * exp(-2.9f * f * f)).coerceIn(0f, 1f)).toArgb()
+            } else {
+                android.graphics.Color.TRANSPARENT
+            }
+        }
+        paint.shader = android.graphics.RadialGradient(
+            w * cx,
+            h * cy,
+            (w * radius).coerceAtLeast(1f),
+            colors,
+            positions,
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+    }
+
+    val scale = if (isLight) .62f else 1f
+    drawCornerGlow(palette.c1, .92f * scale, .20f, .18f, .64f)
+    drawCornerGlow(palette.c4, .82f * scale, .84f, .24f, .58f)
+    drawCornerGlow(palette.c2, .80f * scale, .26f, .84f, .62f)
+    drawCornerGlow(palette.c3, .78f * scale, .82f, .86f, .60f)
+    drawCornerGlow(palette.c1, .28f * scale, centerX, centerY, .36f)
+    return bitmap.asImageBitmap()
+}
+
 @Composable
 private fun AuraAmbience(song: Song?, centerX: Float, centerY: Float, modifier: Modifier = Modifier) {
     val c = LocalPrismColors.current
@@ -393,43 +476,45 @@ private fun AuraAmbience(song: Song?, centerX: Float, centerY: Float, modifier: 
         })
         return
     }
-    val animMs = if (motion) 1100 else 0
-    val c1 by animateColorAsState(palette.c1, tween(animMs), label = "ambience c1")
-    val c2 by animateColorAsState(palette.c2, tween(animMs), label = "ambience c2")
-    val c3 by animateColorAsState(palette.c3, tween(animMs), label = "ambience c3")
-    val c4 by animateColorAsState(palette.c4, tween(animMs), label = "ambience c4")
-    Spacer(modifier.graphicsLayer().drawWithCache {
-        fun cornerGlow(color: Color, alpha: Float, cx: Float, cy: Float, radius: Float): Brush {
-            val falloff = List(7) { index ->
-                val fraction = index / 6.5f
-                color.copy(alpha = alpha * exp(-2.9f * fraction * fraction))
-            } + Color.Transparent
-            return Brush.radialGradient(
-                falloff,
-                center = Offset(size.width * cx, size.height * cy),
-                radius = size.width * radius,
-            )
+    val key = remember(palette, centerX, centerY, isLight) {
+        backdropMeshCacheKey(palette, centerX, centerY, isLight)
+    }
+    var currentBitmap by remember { mutableStateOf(BackdropBitmapCache.get(key)) }
+    var previousBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    val crossfade = remember { Animatable(1f) }
+    LaunchedEffect(key, motion) {
+        val target = BackdropBitmapCache.get(key) ?: withContext(Dispatchers.Default) {
+            renderBackdropMeshBitmap(palette, centerX, centerY, isLight)
+        }.also { BackdropBitmapCache.put(key, it) }
+        val active = currentBitmap
+        if (active != null && active !== target && motion) {
+            previousBitmap = active
+            currentBitmap = target
+            crossfade.snapTo(0f)
+            crossfade.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
+            previousBitmap = null
+        } else {
+            previousBitmap = null
+            currentBitmap = target
+            crossfade.snapTo(1f)
         }
-        val baseMesh = Brush.linearGradient(
-            colors = listOf(c2, c3),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        )
-        val scale = if (isLight) .62f else 1f
-        val tl = cornerGlow(c1, .92f * scale, .20f, .18f, .64f)
-        val tr = cornerGlow(c4, .82f * scale, .84f, .24f, .58f)
-        val bl = cornerGlow(c2, .80f * scale, .26f, .84f, .62f)
-        val br = cornerGlow(c3, .78f * scale, .82f, .86f, .60f)
-        val focusHalo = cornerGlow(c1, .28f * scale, centerX, centerY, .36f)
-        onDrawBehind {
-            drawRect(baseMesh)
-            drawRect(tl)
-            drawRect(tr)
-            drawRect(bl)
-            drawRect(br)
-            drawRect(focusHalo)
+    }
+    Canvas(modifier) {
+        val cur = currentBitmap
+        if (cur == null) {
+            drawRect(palette.c2)
+            return@Canvas
         }
-    })
+        val dst = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
+        val prev = previousBitmap
+        val progress = crossfade.value
+        if (prev != null && progress < 1f) {
+            drawImage(prev, dstSize = dst, filterQuality = FilterQuality.Medium)
+            drawImage(cur, dstSize = dst, alpha = progress, filterQuality = FilterQuality.Medium)
+        } else {
+            drawImage(cur, dstSize = dst, filterQuality = FilterQuality.Medium)
+        }
+    }
 }
 
 internal data class LyricSizes(val text: Int, val line: Int, val support: Int)
@@ -4082,32 +4167,32 @@ private fun RollingLyrics(
     val state = remember(lyrics) { LazyListState(firstVisibleItemIndex = if (atOpening) 0 else targetIndex) }
     val cut = remember(lyrics) { Animatable(0f) }
     var previousTarget by remember(lyrics) { mutableStateOf(targetIndex) }
-    val lyricsFadeModifier = if (tier == AuraVisualTier.Lite) {
+    val lyricsFadeModifier = if (tier == AuraVisualTier.Lite || LocalDeviceProfile.current.uhdWindow) {
         modifier.clipToBounds().graphicsLayer { alpha = cut.value }
     } else {
         modifier.clipToBounds()
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = cut.value }
             .drawWithCache {
-                val fullFadeBrush = Brush.verticalGradient(
-                    0f to Color.Transparent, fade to Color.Black, 1f - fade to Color.Black, 1f to Color.Transparent,
-                )
-                val openFadeBrush = Brush.verticalGradient(
-                    0f to Color.Black, 1f - fade to Color.Black, 1f to Color.Transparent,
-                )
+                val steps = 8
+                val masks = Array(steps + 1) { bucket ->
+                    if (bucket == 0) {
+                        Brush.verticalGradient(
+                            0f to Color.Black, 1f - fade to Color.Black, 1f to Color.Transparent,
+                        )
+                    } else {
+                        val top = fade * (bucket.toFloat() / steps)
+                        Brush.verticalGradient(
+                            0f to Color.Transparent, top to Color.Black, 1f - fade to Color.Black, 1f to Color.Transparent,
+                        )
+                    }
+                }
                 onDrawWithContent {
                     drawContent()
                     // At the start the upcoming lines are the preview, including the top row.
                     // Introduce the top fade only as lyrics actually scroll offscreen.
                     val topFade = if (state.firstVisibleItemIndex > 0) fade
                         else (state.firstVisibleItemScrollOffset / size.height.coerceAtLeast(1f)).coerceAtMost(fade)
-                    val mask = when {
-                        topFade <= 0f -> openFadeBrush
-                        topFade >= fade -> fullFadeBrush
-                        else -> Brush.verticalGradient(
-                            0f to Color.Transparent, topFade to Color.Black, 1f - fade to Color.Black, 1f to Color.Transparent,
-                        )
-                    }
-                    drawRect(mask, blendMode = BlendMode.DstIn)
+                    drawRect(masks[lyricTopFadeBucket(topFade, fade, steps)], blendMode = BlendMode.DstIn)
                 }
             }
     }
@@ -4362,7 +4447,7 @@ fun PrismMiniPlayer(
     val c = LocalPrismColors.current
     val motion = LocalAuraMotion.current
     var focused by remember { mutableStateOf(false) }
-    val light by animateFloatAsState(if (focused) 1f else 0f, tween(if (motion) 180 else 0), label = "capsule light")
+    val lightState = animateFloatAsState(if (focused) 1f else 0f, tween(if (motion) 180 else 0), label = "capsule light")
     val shape = RoundedCornerShape(50)
     val toPageEntry = Modifier.focusProperties { upTarget?.takeIf { it.attached }?.let { up = it.requester } }
     val upMemoryRoute = Modifier.onPreviewKeyEvent { event ->
@@ -4382,9 +4467,10 @@ fun PrismMiniPlayer(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.weight(1f, fill = false).widthIn(max = if (showLyric) 520.dp else 300.dp).fillMaxWidth().height(48.dp)
-                .graphicsLayer { translationY = -2.dp.toPx() * light }
+                .graphicsLayer { translationY = -2.dp.toPx() * lightState.value }
                 .drawWithContent {
                     drawContent()
+                    val light = lightState.value
                     if (light <= 0f) return@drawWithContent
                     val stroke = if (c.isLight) 2.dp.toPx() else 1.dp.toPx()
                     drawRoundRect(
@@ -4444,7 +4530,7 @@ fun PrismMiniPlayer(
                     Spacer(Modifier.width(12.dp))
                     NowPlayingBars(c.accent, Modifier.height(13.dp), barWidth = 2.5.dp, active = playing)
                     Spacer(Modifier.width(10.dp))
-                    Glyph("chevR", Modifier.size(11.dp), c.accent.copy(alpha = .28f + .62f * light))
+                    Glyph("chevR", Modifier.size(11.dp).graphicsLayer { alpha = .28f + .62f * lightState.value }, c.accent)
                 }
             }
             AuraProgress(progress = progress, height = 2.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp))
@@ -4473,8 +4559,8 @@ internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Bool
 ) {
     val c = LocalPrismColors.current
     val motion = LocalAuraMotion.current
-    // Isolate playhead invalidations from the artwork. No perpetual sweep during scrubbing or UHD playback.
-    if (scrubbing || LocalDeviceProfile.current.uhdWindow || !motion) {
+    // Isolate playhead invalidations from the artwork. No perpetual sweep during scrubbing, Lite tier, or UHD playback.
+    if (scrubbing || LocalDeviceProfile.current.uhdWindow || LocalAuraVisualTier.current == AuraVisualTier.Lite || !motion) {
         Spacer(modifier.fillMaxHeight().graphicsLayer().drawWithCache {
             val width = (if (focused || scrubbing) 3.dp else 2.dp).toPx()
             val radius = (if (focused || scrubbing) 6.dp else 4.dp).toPx()
@@ -4495,8 +4581,8 @@ internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Bool
         })
         return
     }
-    val thick by animateDpAsState(if (focused) 3.dp else 2.dp, tween(if (motion) 180 else 0), label = "rail thickness")
-    val knob by animateDpAsState(if (focused) 13.dp else 7.dp, tween(if (motion) 180 else 0), label = "rail knob")
+    val thickState = animateDpAsState(if (focused) 3.dp else 2.dp, tween(if (motion) 180 else 0), label = "rail thickness")
+    val knobState = animateDpAsState(if (focused) 13.dp else 7.dp, tween(if (motion) 180 else 0), label = "rail knob")
     val cycle = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(motion, playing) {
         if (!motion || !playing) return@LaunchedEffect
@@ -4527,7 +4613,7 @@ internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Bool
             // The controller already supplies a continuous playhead. Observe it in drawing,
             // without recomposing this component or repeatedly retargeting a lagging tween.
             val end = size.width * progress().coerceIn(0f, 1f)
-            val w = thick.toPx()
+            val w = thickState.value.toPx()
             val cVal = cycle.floatValue
             buffered?.let { read ->
                 val available = size.width * read().coerceIn(0f, 1f)
@@ -4564,12 +4650,12 @@ internal fun ProgressRail(progress: () -> Float, focused: Boolean, playing: Bool
                     }
                 }
             }
-            val glowR = knob.toPx() * (if (focused) 1.9f else 1.5f) * breath
+            val glowR = knobState.value.toPx() * (if (focused) 1.9f else 1.5f) * breath
             drawCircle(
                 Brush.radialGradient(glowColors, center = Offset(end, y), radius = glowR),
                 radius = glowR, center = Offset(end, y),
             )
-            drawCircle(c.foreground, radius = knob.toPx() / 2f, center = Offset(end, y))
+            drawCircle(c.foreground, radius = knobState.value.toPx() / 2f, center = Offset(end, y))
         }
     })
 }

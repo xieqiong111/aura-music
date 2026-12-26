@@ -336,7 +336,7 @@ internal fun AppUpdateDialog(
         if (showQr) showQr = false else { if (state.busy) onCancel(); onDismiss() }
     }) {
         ApplyPrismDialogWindow()
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         val shape = RoundedCornerShape(20.dp)
         Column(Modifier.padding(horizontal = 16.dp).widthIn(max = 680.dp).fillMaxWidth().heightIn(max = 510.dp)
             .prismDialogMotion(reveal)
@@ -431,7 +431,7 @@ internal fun GitHubProxyDialog(
     }
     PrismDialog(onDismissRequest = onDismiss) {
         ApplyPrismDialogWindow()
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         val shape = RoundedCornerShape(20.dp)
         Column(
             Modifier.padding(horizontal = 16.dp).widthIn(max = 660.dp).fillMaxWidth()

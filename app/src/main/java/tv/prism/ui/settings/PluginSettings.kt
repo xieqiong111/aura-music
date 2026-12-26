@@ -726,7 +726,7 @@ internal fun PluginConfig(
             onDismissRequest = { closeManual() },
         ) {
             ApplyPrismDialogWindow()
-            val reveal by rememberPrismDialogReveal()
+            val reveal = rememberPrismDialogReveal()
             val context = LocalContext.current
             val motion = LocalAuraMotion.current
             val density = LocalDensity.current
@@ -1197,7 +1197,7 @@ private fun PluginLoginQr(
         onDismissRequest = { if (qrState != PrismQrState.Saving) onClose() },
     ) {
         ApplyPrismDialogWindow()
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         val qrDeviceProfile = LocalDeviceProfile.current
         val qrWindowFocused = LocalWindowInfo.current.isWindowFocused
         val qrInputMode = LocalInputModeManager.current

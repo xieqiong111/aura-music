@@ -94,7 +94,7 @@ internal fun MainActivity.PlaylistImportDialog(
     fun leavePicker() { doorFocus.requestFocus(); picker = false }
     PrismDialog(onDismissRequest = { if (picker) leavePicker() else onDismiss() }) {
         ApplyPrismDialogWindow()
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         val shape = RoundedCornerShape(20.dp)
         LaunchedEffect(Unit) { repeat(2) { withFrameNanos { } }; urlFocus.requestFocus() }
         LaunchedEffect(picker) {

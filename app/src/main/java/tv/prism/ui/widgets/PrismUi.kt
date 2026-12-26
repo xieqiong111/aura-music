@@ -50,7 +50,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
@@ -260,6 +265,14 @@ internal fun rememberPrismDialogReveal(): State<Float> {
 internal fun Modifier.prismDialogMotion(progress: Float): Modifier = graphicsLayer {
     alpha = progress
     val s = .97f + .03f * progress
+    scaleX = s
+    scaleY = s
+}
+
+internal fun Modifier.prismDialogMotion(progress: State<Float>): Modifier = graphicsLayer {
+    val p = progress.value
+    alpha = p
+    val s = .97f + .03f * p
     scaleX = s
     scaleY = s
 }
@@ -1031,6 +1044,66 @@ fun prismColors(theme: String): PrismColors = when (theme) {
    surface is lit along the same axis — near edge bright, far edge gone — and the floor below
    falls back into black. A flat fill reads as decoration; a directional falloff reads as
    lighting, which is the whole premise of 一道光照进房间. */
+private object RoomBackdropCache {
+    private val cache = object : LinkedHashMap<PrismColors, ImageBitmap>(2, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PrismColors, ImageBitmap>?) = size > 2
+    }
+
+    @Synchronized fun getOrCreate(c: PrismColors): ImageBitmap {
+        cache[c]?.let { return it }
+        val width = 192
+        val height = 108
+        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG)
+
+        canvas.drawColor(c.background.toArgb())
+
+        val keyColors = if (c.isLight) {
+            intArrayOf(
+                c.glow.copy(alpha = .15f).toArgb(),
+                Color.White.copy(alpha = .68f).toArgb(),
+                android.graphics.Color.TRANSPARENT,
+            )
+        } else {
+            intArrayOf(
+                c.glow.copy(alpha = .14f).toArgb(),
+                c.glow.copy(alpha = .045f).toArgb(),
+                android.graphics.Color.TRANSPARENT,
+            )
+        }
+        val keyStops = if (c.isLight) floatArrayOf(0f, .50f, 1f) else floatArrayOf(0f, .34f, 1f)
+        val keyEndX = if (c.isLight) w * .86f else w * .78f
+        paint.shader = AndroidLinearGradient(0f, 0f, keyEndX, h, keyColors, keyStops, AndroidShader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = android.graphics.RadialGradient(
+            w * .76f,
+            h * .2f,
+            (w * .52f).coerceAtLeast(1f),
+            intArrayOf(c.glow.copy(alpha = if (c.isLight) .036f else .075f).toArgb(), android.graphics.Color.TRANSPARENT),
+            null,
+            AndroidShader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        paint.shader = AndroidLinearGradient(
+            0f,
+            h * .52f,
+            0f,
+            h,
+            intArrayOf(android.graphics.Color.TRANSPARENT, c.background.copy(alpha = .6f).toArgb()),
+            null,
+            AndroidShader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, h * .52f, w, h, paint)
+
+        return bitmap.asImageBitmap().also { cache[c] = it }
+    }
+}
+
 @Composable fun PrismBackground(content: @Composable BoxScope.() -> Unit) {
     val c = LocalPrismColors.current
     if (c.isLight && LocalDeviceProfile.current.uhdWindow) {
@@ -1041,22 +1114,10 @@ fun prismColors(theme: String): PrismColors = when (theme) {
         Box(Modifier.fillMaxSize().background(paper), content = content)
         return
     }
-    Box(Modifier.fillMaxSize().background(c.background).drawWithCache {
-        val keyLight = if (c.isLight) Brush.linearGradient(
-            0f to c.glow.copy(alpha = .15f), .50f to Color.White.copy(alpha = .68f), 1f to Color.Transparent,
-            start = Offset.Zero, end = Offset(size.width * .86f, size.height),
-        ) else Brush.linearGradient(
-            0f to c.glow.copy(alpha = .14f), .34f to c.glow.copy(alpha = .045f), 1f to Color.Transparent,
-            start = Offset.Zero, end = Offset(size.width * .78f, size.height))
-        val halo = Brush.radialGradient(listOf(c.glow.copy(alpha = if (c.isLight) .036f else .075f), Color.Transparent),
-            center = Offset(size.width * .76f, size.height * .2f), radius = size.width * .52f)
-        val floor = Brush.verticalGradient(listOf(Color.Transparent, c.background.copy(alpha = .6f)),
-            startY = size.height * .52f, endY = size.height)
-        onDrawBehind {
-            drawRect(keyLight)
-            drawRect(halo)
-            drawRect(floor)
-        }
+    val backdrop = remember(c) { RoomBackdropCache.getOrCreate(c) }
+    Box(Modifier.fillMaxSize().drawBehind {
+        val dst = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
+        drawImage(backdrop, dstSize = dst, filterQuality = FilterQuality.Medium)
     }, content = content)
 }
 
@@ -1364,11 +1425,15 @@ internal fun MusicArtwork(title: String, artwork: String, modifier: Modifier = M
     }
     val measure = rememberTextMeasurer(cacheSize = 1)
     Box(modifier.drawWithCache {
-        val label = measure.measure(initial, TextStyle(fontSize = (size.minDimension * .36f).toSp(), fontWeight = FontWeight.Medium), maxLines = 1)
-        val labelOffset = Offset((size.width - label.size.width) / 2f, (size.height - label.size.height) / 2f)
+        val label = if (showMonogram) {
+            measure.measure(initial, TextStyle(fontSize = (size.minDimension * .36f).toSp(), fontWeight = FontWeight.Medium), maxLines = 1)
+        } else null
+        val labelOffset = if (label != null) {
+            Offset((size.width - label.size.width) / 2f, (size.height - label.size.height) / 2f)
+        } else Offset.Zero
         onDrawBehind {
             if (!loaded) {
-                if (showMonogram) {
+                if (label != null) {
                     drawRect(gradient)
                     drawText(label, color = c.foreground.copy(alpha = .74f), topLeft = labelOffset)
                 } else {
@@ -1529,7 +1594,7 @@ internal fun PrismConfirmDialog(
     val shape = RoundedCornerShape(20.dp)
     PrismDialog(onDismissRequest = onDismiss) {
         ApplyPrismDialogWindow()
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         val deviceProfile = LocalDeviceProfile.current
         val windowFocused = LocalWindowInfo.current.isWindowFocused
         val inputMode = LocalInputModeManager.current
@@ -1571,7 +1636,7 @@ fun PrismContentDialog(title: String, subtitle: String, onDismiss: () -> Unit, i
     val shape = RoundedCornerShape(20.dp)
     PrismDialog(onDismissRequest = onDismiss) {
         ApplyPrismDialogWindow()
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         val deviceProfile = LocalDeviceProfile.current
         val windowFocused = LocalWindowInfo.current.isWindowFocused
         val inputMode = LocalInputModeManager.current

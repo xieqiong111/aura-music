@@ -97,7 +97,7 @@ internal fun PhoneConnectionDialog(
     )
     PrismDialog(onDismissRequest = { onDismiss() }) {
         ApplyPrismDialogWindow()
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         LaunchedEffect(Unit) { repeat(2) { withFrameNanos { } }; phoneCloseFocus.requestFocus() }
         val shape = RoundedCornerShape(20.dp)
         val effectiveEntry = if (partyMode) "search" else phoneRemoteEntry

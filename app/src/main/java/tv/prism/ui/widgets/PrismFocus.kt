@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusState
@@ -542,7 +543,7 @@ fun Modifier.horizontalStripWheelScroll(state: LazyListState, scope: CoroutineSc
 /* The ring is painted after the content, not as a border before it. A border sits underneath
    whatever background the caller adds next, so a gold ring on a gold primary pill vanished
    entirely. `ring` lets the primary button use warm white: the same light, one step up. */
-private const val FOCUS_TRANSITION_MS = 90
+private const val FOCUS_TRANSITION_MS = 110
 private const val CARD_FOCUS_SCALE = 1.035f
 internal val PrismCardShape = RoundedCornerShape(16.dp)
 
@@ -560,92 +561,102 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
     val listScrolling = LocalListScrolling.current
     val suppressZoom = !motion || rapidNavigation
     val scaleMs = if (suppressZoom) 0 else FOCUS_TRANSITION_MS
-    val lift by animateFloatAsState(if (focused) 1f else 0f, tween(scaleMs, easing = FastOutSlowInEasing), label = "focus lift")
+    val liftState = animateFloatAsState(if (focused) 1f else 0f, tween(scaleMs, easing = FastOutSlowInEasing), label = "focus lift")
+    val amount = when {
+        focused -> 1f
+        hovered -> 0.45f
+        else -> 0f
+    }
     return this.hoverable(interaction)
         .onFocusChanged { focused = it.isFocused }
         .graphicsLayer {
-            val zoom = if (suppressZoom || listScrolling()) 0f else lift
+            val zoom = if (suppressZoom || listScrolling()) 0f else liftState.value
             scaleX = 1f + (scale - 1f) * zoom
             scaleY = scaleX
             translationY = if (scale > 1f) -1.2.dp.toPx() * zoom else 0f
         }
-        .drawWithContent {
+        .drawWithCache {
             val radius = CornerRadius(shape.topStart.toPx(size, this))
-            val amount = when {
-                focused -> 1f
-                hovered -> 0.45f
-                else -> 0f
-            }
-            if (amount > 0.005f) {
-                drawRoundRect(c.accent.copy(alpha = amount * .09f), cornerRadius = radius)
-            }
-            drawContent()
-            if (amount > 0.005f) {
-                if (c.isLight) {
-                    // A white separation line keeps the ring visible on a filled primary button.
-                    val stroke = 2.dp.toPx()
-                    drawRoundRect(ringColor.copy(alpha = amount),
-                        topLeft = Offset(stroke / 2, stroke / 2),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = radius, style = Stroke(stroke))
-                    if (ring != null) {
-                        val inset = stroke * 1.25f
-                        drawRoundRect(c.panel.copy(alpha = amount),
-                            topLeft = Offset(inset, inset),
-                            size = Size(size.width - 2 * inset, size.height - 2 * inset),
-                            cornerRadius = CornerRadius((radius.x - inset).coerceAtLeast(0f)),
-                            style = Stroke(stroke / 2))
+            val stroke = 2.dp.toPx()
+            val strokeStyle = Stroke(stroke)
+            val glowStroke = 2.dp.toPx()
+            val glowStyle = Stroke(glowStroke)
+            val pad1 = 2.dp.toPx()
+            val pad2 = 4.dp.toPx()
+            val inset = stroke * 1.25f
+            val insetStyle = Stroke(stroke / 2)
+            val insetRadius = CornerRadius((radius.x - inset).coerceAtLeast(0f))
+            val strokeSize = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
+            val strokeBrush = Brush.linearGradient(
+                0f to lerp(ringColor, Color.White, .24f).copy(alpha = .98f),
+                .55f to ringColor.copy(alpha = .92f),
+                1f to ringColor.copy(alpha = .80f),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            )
+            onDrawWithContent {
+                if (amount > 0.005f) {
+                    drawRoundRect(c.accent.copy(alpha = amount * .09f), cornerRadius = radius)
+                }
+                drawContent()
+                if (amount > 0.005f) {
+                    if (c.isLight) {
+                        // A white separation line keeps the ring visible on a filled primary button.
+                        drawRoundRect(
+                            ringColor.copy(alpha = amount),
+                            topLeft = Offset(stroke / 2, stroke / 2),
+                            size = strokeSize,
+                            cornerRadius = radius,
+                            style = strokeStyle,
+                        )
+                        if (ring != null) {
+                            drawRoundRect(
+                                c.panel.copy(alpha = amount),
+                                topLeft = Offset(inset, inset),
+                                size = Size((size.width - 2 * inset).coerceAtLeast(0f), (size.height - 2 * inset).coerceAtLeast(0f)),
+                                cornerRadius = insetRadius,
+                                style = insetStyle,
+                            )
+                        }
+                    } else if (tier == AuraVisualTier.Lite) {
+                        drawRoundRect(
+                            color = ringColor.copy(alpha = .15f * amount),
+                            topLeft = Offset(-pad1, -pad1),
+                            size = Size(size.width + pad1 * 2f, size.height + pad1 * 2f),
+                            cornerRadius = CornerRadius(radius.x + pad1),
+                            style = glowStyle,
+                        )
+                        drawRoundRect(
+                            color = ringColor.copy(alpha = amount),
+                            topLeft = Offset(stroke / 2f, stroke / 2f),
+                            size = strokeSize,
+                            cornerRadius = radius,
+                            style = strokeStyle,
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = ringColor.copy(alpha = .16f * amount),
+                            topLeft = Offset(-pad1, -pad1),
+                            size = Size(size.width + pad1 * 2f, size.height + pad1 * 2f),
+                            cornerRadius = CornerRadius(radius.x + pad1),
+                            style = glowStyle,
+                        )
+                        drawRoundRect(
+                            color = ringColor.copy(alpha = .065f * amount),
+                            topLeft = Offset(-pad2, -pad2),
+                            size = Size(size.width + pad2 * 2f, size.height + pad2 * 2f),
+                            cornerRadius = CornerRadius(radius.x + pad2),
+                            style = glowStyle,
+                        )
+                        drawRoundRect(
+                            brush = strokeBrush,
+                            alpha = amount,
+                            topLeft = Offset(stroke / 2f, stroke / 2f),
+                            size = strokeSize,
+                            cornerRadius = radius,
+                            style = strokeStyle,
+                        )
                     }
-                } else if (tier == AuraVisualTier.Lite) {
-                    val pad1 = 2.dp.toPx()
-                    drawRoundRect(
-                        color = ringColor.copy(alpha = .15f * amount),
-                        topLeft = Offset(-pad1, -pad1),
-                        size = Size(size.width + pad1 * 2f, size.height + pad1 * 2f),
-                        cornerRadius = CornerRadius(radius.x + pad1),
-                        style = Stroke(2.dp.toPx()),
-                    )
-                    val stroke = 2.dp.toPx()
-                    drawRoundRect(
-                        color = ringColor.copy(alpha = amount),
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = radius,
-                        style = Stroke(stroke),
-                    )
-                } else {
-                    val glowStroke = 2.dp.toPx()
-                    val pad1 = 2.dp.toPx()
-                    drawRoundRect(
-                        color = ringColor.copy(alpha = .16f * amount),
-                        topLeft = Offset(-pad1, -pad1),
-                        size = Size(size.width + pad1 * 2f, size.height + pad1 * 2f),
-                        cornerRadius = CornerRadius(radius.x + pad1),
-                        style = Stroke(glowStroke),
-                    )
-                    val pad2 = 4.dp.toPx()
-                    drawRoundRect(
-                        color = ringColor.copy(alpha = .065f * amount),
-                        topLeft = Offset(-pad2, -pad2),
-                        size = Size(size.width + pad2 * 2f, size.height + pad2 * 2f),
-                        cornerRadius = CornerRadius(radius.x + pad2),
-                        style = Stroke(glowStroke),
-                    )
-                    val stroke = 2.dp.toPx()
-                    val strokeBrush = Brush.linearGradient(
-                        0f to lerp(ringColor, Color.White, .24f).copy(alpha = .98f * amount),
-                        .55f to ringColor.copy(alpha = .92f * amount),
-                        1f to ringColor.copy(alpha = .80f * amount),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    )
-                    drawRoundRect(
-                        brush = strokeBrush,
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = radius,
-                        style = Stroke(stroke),
-                    )
                 }
             }
         }
@@ -681,61 +692,68 @@ internal val PrismCardShape = RoundedCornerShape(16.dp)
     val washTarget = maxOf(targetFocus, persistentLight)
     val instantWash = c.isLight && LocalDeviceProfile.current.uhdWindow
     val washMs = if (instantWash || !motion || rapidNavigation || focused) 0 else 110
-    val washEmphasis by animateFloatAsState(washTarget, tween(washMs, easing = FastOutSlowInEasing), label = "row wash")
-    val shape = RoundedCornerShape(cornerRadius)
+    val washState = animateFloatAsState(washTarget, tween(washMs, easing = FastOutSlowInEasing), label = "row wash")
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     return hoverable(interaction)
         .clip(shape)
-        .drawWithContent {
-            val focusAmt = targetFocus
-            val washAmt = if (instantWash || focused) washTarget else washEmphasis
+        .drawWithCache {
             val radius = CornerRadius(cornerRadius.toPx())
-            if (washAmt > 0.005f) {
-                if (c.isLight || tier == AuraVisualTier.Lite) {
-                    drawRoundRect(tint.copy(alpha = (if (c.isLight) .085f else .11f) * washAmt), cornerRadius = radius)
-                } else {
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(tint.copy(alpha = .15f * washAmt), tint.copy(alpha = .10f * washAmt), tint.copy(alpha = .07f * washAmt)),
-                            startX = 0f,
-                            endX = size.width.coerceAtLeast(1f),
-                        ),
-                        cornerRadius = radius,
-                    )
-                }
-            }
-            drawContent()
-            if (focusAmt <= 0.005f) return@drawWithContent
-            /* The bar lives inside the row's left padding so focused text never shifts —
-               focusable and read-only rows in one card must stay aligned. */
+            val washBrush = Brush.horizontalGradient(
+                colors = listOf(tint.copy(alpha = .15f), tint.copy(alpha = .10f), tint.copy(alpha = .07f)),
+                startX = 0f,
+                endX = size.width.coerceAtLeast(1f),
+            )
             val barW = 2.5.dp.toPx()
             val barH = 18.dp.toPx().coerceAtMost(size.height * .72f)
-            drawRoundRect(
-                color = tint.copy(alpha = focusAmt),
-                topLeft = Offset(3.dp.toPx(), (size.height - barH) / 2f),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(barW / 2f),
-            )
+            val barTopLeft = Offset(3.dp.toPx(), (size.height - barH) / 2f)
+            val barSize = Size(barW, barH)
+            val barRadius = CornerRadius(barW / 2f)
             val stroke = 2.dp.toPx()
-            if (instantWash || tier == AuraVisualTier.Lite) {
+            val strokeStyle = Stroke(stroke)
+            val strokeSize = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
+            val borderBrush = Brush.linearGradient(
+                listOf(tint.copy(alpha = .94f), tint.copy(alpha = .78f)),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            )
+            onDrawWithContent {
+                val focusAmt = targetFocus
+                val washAmt = if (instantWash || focused) washTarget else washState.value
+                if (washAmt > 0.005f) {
+                    if (c.isLight || tier == AuraVisualTier.Lite) {
+                        drawRoundRect(tint.copy(alpha = (if (c.isLight) .085f else .11f) * washAmt), cornerRadius = radius)
+                    } else {
+                        drawRoundRect(brush = washBrush, alpha = washAmt, cornerRadius = radius)
+                    }
+                }
+                drawContent()
+                if (focusAmt <= 0.005f) return@onDrawWithContent
+                /* The bar lives inside the row's left padding so focused text never shifts —
+                   focusable and read-only rows in one card must stay aligned. */
                 drawRoundRect(
-                    color = tint.copy(alpha = .90f * focusAmt),
-                    topLeft = Offset(stroke / 2f, stroke / 2f),
-                    size = Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = radius,
-                    style = Stroke(stroke),
+                    color = tint.copy(alpha = focusAmt),
+                    topLeft = barTopLeft,
+                    size = barSize,
+                    cornerRadius = barRadius,
                 )
-            } else {
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        listOf(tint.copy(alpha = .94f * focusAmt), tint.copy(alpha = .78f * focusAmt)),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    ),
-                    topLeft = Offset(stroke / 2f, stroke / 2f),
-                    size = Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = radius,
-                    style = Stroke(stroke),
-                )
+                if (instantWash || tier == AuraVisualTier.Lite) {
+                    drawRoundRect(
+                        color = tint.copy(alpha = .90f * focusAmt),
+                        topLeft = Offset(stroke / 2f, stroke / 2f),
+                        size = strokeSize,
+                        cornerRadius = radius,
+                        style = strokeStyle,
+                    )
+                } else {
+                    drawRoundRect(
+                        brush = borderBrush,
+                        alpha = focusAmt,
+                        topLeft = Offset(stroke / 2f, stroke / 2f),
+                        size = strokeSize,
+                        cornerRadius = radius,
+                        style = strokeStyle,
+                    )
+                }
             }
         }
 }

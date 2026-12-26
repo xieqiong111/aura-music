@@ -59,7 +59,7 @@ internal fun <T> ChoicePopup(
     val currentDismiss by rememberUpdatedState(onDismiss)
     PrismDialog(onDismissRequest = onDismiss, applyEdgeInsets = false) {
         ApplyPrismDialogWindow(dimAmount = 0f, allowBlur = false)
-        val reveal by rememberPrismDialogReveal()
+        val reveal = rememberPrismDialogReveal()
         val profile = LocalDeviceProfile.current
         val layoutDirection = LocalLayoutDirection.current
         val safeInsets = if (!profile.isTv) WindowInsets.systemBars.union(WindowInsets.displayCutout) else null

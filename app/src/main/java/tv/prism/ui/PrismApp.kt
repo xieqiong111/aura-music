@@ -3542,13 +3542,18 @@ internal fun MainActivity.PrismApp() {
                             val saved = if (song?.pluginId == FnMusic.ID) {
                                 val mutation by fnRepo.mutationVersion.collectAsState()
                                 remember(song, mutation) { fnRepo.isFavorite(song) }
-                            } else song != null && libraryState.favorites.any { it.key == song.key }
+                            } else remember(song?.key, libraryState.favorites) {
+                                song != null && libraryState.favorites.any { it.key == song.key }
+                            }
                             val playerAudioBadges = remember(streamFacts, auraBadgeRuntime, streamSong?.key, readySpec, playingQuality, quality, durationMs / 1000L) {
                                 currentAudioBadges(streamSong)
                             }
+                            val displayQueueIndex = remember(queueIndex, ActiveQueue.order, playMode, queue.size) {
+                                playbackIndices().indexOf(queueIndex).coerceAtLeast(0)
+                            }
                             PrismPlayer(song, visibleLyrics, lyricStatus, { positionMs }, durationMs, playing, playMode,
                                 saved, tierFor(song), playingQuality,
-                                playbackIndices().indexOf(queueIndex).coerceAtLeast(0), queue.size, playbackPhase, playbackDetail,
+                                displayQueueIndex, queue.size, playbackPhase, playbackDetail,
                                 streamFormat,
                                 audioBadges = playerAudioBadges,
                                 streamSeekable = streamSeekable,
@@ -3964,7 +3969,7 @@ internal fun MainActivity.PrismApp() {
                 /* The remote lands on 取消: the destructive verb must be reached on purpose. */
                 PrismDialog(onDismissRequest = { if (!batchRunning) confirmBatchOpen = false }) {
                     ApplyPrismDialogWindow()
-                    val reveal by rememberPrismDialogReveal()
+                    val reveal = rememberPrismDialogReveal()
                     val shape = RoundedCornerShape(20.dp)
                     LaunchedEffect(Unit) {
                         if (shouldAutoFocus()) {
