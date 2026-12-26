@@ -3561,7 +3561,7 @@ class MainActivity : ComponentActivity() {
             }
             "autoSourceFallback" -> setAutoSourceFallback(value.toBooleanStrictOrNull() ?: error("开关值无效"))
             "theme" -> {
-                require(value in setOf("gold", "porcelain", "mono")) { "未知主题" }
+                require(value in setOf("gold", "porcelain", "mono", "glass")) { "未知主题" }
                 theme = value
                 getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("theme", value).apply()
             }

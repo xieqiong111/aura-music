@@ -140,6 +140,7 @@ internal fun rememberAuraVisualTier(): AuraVisualTier {
 data class PrismColors(
     val background: Color, val panel: Color, val foreground: Color, val muted: Color,
     val accent: Color, val onAccent: Color, val line: Color, val glow: Color,
+    val isGlass: Boolean = false,
 ) {
     val isLight: Boolean = background.luminance() > .5f
     val danger: Color = if (isLight) Color(0xFFA43335) else Color(0xFFE3A098)
@@ -157,8 +158,9 @@ internal fun rememberAnimatedPrismColors(theme: String, animate: Boolean): Prism
     val onAccent by animateColorAsState(target.onAccent, spec, label = "theme onAccent")
     val line by animateColorAsState(target.line, spec, label = "theme line")
     val glow by animateColorAsState(target.glow, spec, label = "theme glow")
-    return remember(background, panel, foreground, muted, accent, onAccent, line, glow) {
-        PrismColors(background, panel, foreground, muted, accent, onAccent, line, glow)
+    val isGlass = target.isGlass
+    return remember(background, panel, foreground, muted, accent, onAccent, line, glow, isGlass) {
+        PrismColors(background, panel, foreground, muted, accent, onAccent, line, glow, isGlass = isGlass)
     }
 }
 
@@ -290,10 +292,11 @@ internal fun Modifier.prismOpticalSurface(
     remember(shape, c, tier, isDialog, washColor, washCenterFraction, borderTint) {
         Modifier.drawWithCache {
             val isLight = c.isLight
-            val baseColor = if (isDialog && tier == AuraVisualTier.Rich) {
-                c.panel.copy(alpha = if (isLight) .94f else .92f)
-            } else {
-                c.panel
+            val isGlass = c.isGlass
+            val baseColor = when {
+                isGlass -> c.panel.copy(alpha = if (isDialog) .72f else .46f)
+                isDialog && tier == AuraVisualTier.Rich -> c.panel.copy(alpha = if (isLight) .94f else .92f)
+                else -> c.panel
             }
             val washBrush = if (washColor != null) {
                 val alpha = if (isLight) .12f else .17f
@@ -303,23 +306,45 @@ internal fun Modifier.prismOpticalSurface(
                     radius = (size.maxDimension * .58f).coerceAtLeast(1f),
                 )
             } else null
-            val sheenBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isLight) .32f else .038f),
-                    Color.Transparent,
-                ),
-                startY = 0f,
-                endY = (size.height * .48f).coerceAtLeast(1f),
-            )
+            val sheenBrush = if (isGlass) {
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = .20f),
+                    .38f to Color.White.copy(alpha = .06f),
+                    .75f to Color.Transparent,
+                    1f to Color(0xFF93C5FD).copy(alpha = .07f),
+                    start = Offset.Zero,
+                    end = Offset(size.width * .9f, size.height),
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (isLight) .32f else .038f),
+                        Color.Transparent,
+                    ),
+                    startY = 0f,
+                    endY = (size.height * .48f).coerceAtLeast(1f),
+                )
+            }
             val strokePx = 1.dp.toPx()
             val half = strokePx / 2f
             val radiusPx = (shape.topStart.toPx(size, this) - half).coerceAtLeast(0f)
             val bottomTint = borderTint ?: c.line
-            val borderBrush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (isLight) .72f else .16f),
-                .42f to bottomTint.copy(alpha = if (isLight) .65f else .75f),
-                1f to bottomTint.copy(alpha = if (isLight) .95f else .45f),
-            )
+            val borderBrush = if (isGlass) {
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = .56f),
+                    .35f to c.accent.copy(alpha = .24f),
+                    .72f to c.line.copy(alpha = .22f),
+                    1f to Color.White.copy(alpha = .34f),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                )
+            } else {
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = if (isLight) .72f else .16f),
+                    .42f to bottomTint.copy(alpha = if (isLight) .65f else .75f),
+                    1f to bottomTint.copy(alpha = if (isLight) .95f else .45f),
+                )
+            }
             onDrawBehind {
                 drawRect(baseColor)
                 if (washBrush != null) drawRect(washBrush)
@@ -1009,6 +1034,17 @@ fun prismColors(theme: String): PrismColors = when (theme) {
         line = Color(0xFFC2D2D8), glow = Color(0xFF70B9BC),
     )
     "mono" -> PrismColors(Color(0xFF0A0A0A), Color(0xFF1A1A1A), Color(0xFFF3F3F3), Color(0xFF9A9A9A), Color(0xFFF3F3F3), Color(0xFF111111), Color(0xFF3B3B3B), Color(0xFF777777))
+    "glass" -> PrismColors(
+        background = Color(0xFF09111E),
+        panel = Color(0xFF1A2940),
+        foreground = Color(0xFFF5F8FF),
+        muted = Color(0xFFA6B9D0),
+        accent = Color(0xFF7DD3FC),
+        onAccent = Color(0xFF071624),
+        line = Color(0xFF6E90B8),
+        glow = Color(0xFF60A5FA),
+        isGlass = true,
+    )
     else -> PrismColors(Color(0xFF08090B), Color(0xFF151619), Color(0xFFF4F0E8), Color(0xFFAAA69E), Color(0xFFE8C78D), Color(0xFF17120B), Color(0xFF333230), Color(0xFFBD863C))
 }
 
@@ -1060,6 +1096,33 @@ private object RoomBackdropCache {
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG)
 
         canvas.drawColor(c.background.toArgb())
+
+        if (c.isGlass) {
+            paint.shader = AndroidLinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(0xFF09111E.toInt(), 0xFF0D1B30.toInt(), 0xFF0A1424.toInt()),
+                floatArrayOf(0f, .52f, 1f),
+                AndroidShader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, w, h, paint)
+
+            fun drawGlassBloom(cx: Float, cy: Float, radius: Float, argb: Int, alpha: Float) {
+                paint.shader = android.graphics.RadialGradient(
+                    w * cx,
+                    h * cy,
+                    (w * radius).coerceAtLeast(1f),
+                    intArrayOf(Color(argb).copy(alpha = alpha).toArgb(), android.graphics.Color.TRANSPARENT),
+                    null,
+                    AndroidShader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+            drawGlassBloom(.18f, .16f, .62f, 0xFF5BC8FF.toInt(), .28f)
+            drawGlassBloom(.82f, .20f, .58f, 0xFF4F74F8.toInt(), .24f)
+            drawGlassBloom(.26f, .86f, .56f, 0xFF8B7CFF.toInt(), .18f)
+            drawGlassBloom(.80f, .84f, .52f, 0xFF38BDF8.toInt(), .16f)
+            return bitmap.asImageBitmap().also { cache[c] = it }
+        }
 
         val keyColors = if (c.isLight) {
             intArrayOf(
@@ -1143,8 +1206,27 @@ private object RoomBackdropCache {
     val label = if (partyMode) "聚会点歌" else "手机遥控"
     Row(modifier.height(30.dp).auraFocus(shape, 1f)
         .clip(shape)
-        .border(1.dp, c.accent.copy(alpha = if (partyMode) .52f else .24f), shape)
-        .background(c.accent.copy(alpha = if (partyMode) .11f else .035f))
+        .then(
+            if (c.isGlass) {
+                Modifier
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = .42f),
+                                Color.White.copy(alpha = .14f),
+                                Color.White.copy(alpha = .26f),
+                            ),
+                        ),
+                        shape,
+                    )
+                    .background(if (partyMode) c.accent.copy(alpha = .18f) else Color.White.copy(alpha = .10f))
+            } else {
+                Modifier
+                    .border(1.dp, c.accent.copy(alpha = if (partyMode) .52f else .24f), shape)
+                    .background(c.accent.copy(alpha = if (partyMode) .11f else .035f))
+            },
+        )
         .tvClickable(onClick = onClick)
         .then(if (compact) Modifier.semantics { contentDescription = label } else Modifier)
         .padding(horizontal = 8.5.dp),
@@ -1183,6 +1265,17 @@ private object RoomBackdropCache {
         .alpha(if (enabled) 1f else if (c.isLight) .56f else .42f)
         .clip(RoundedCornerShape(50))
         .then(when {
+            c.isGlass && !primary && !destructive -> Modifier.border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (highlighted) .55f else .44f),
+                        Color.White.copy(alpha = .16f),
+                        Color.White.copy(alpha = .28f),
+                    ),
+                ),
+                RoundedCornerShape(50),
+            )
             highlighted -> Modifier.border(1.dp, c.accent.copy(alpha = if (c.isLight) .55f else .38f), RoundedCornerShape(50))
             !primary && !destructive -> Modifier.border(1.dp, c.line, RoundedCornerShape(50))
             else -> Modifier
@@ -1190,6 +1283,8 @@ private object RoomBackdropCache {
         .background(when {
             destructive -> c.danger.copy(alpha = .12f)
             primary -> c.accent
+            c.isGlass && highlighted -> c.accent.copy(alpha = .22f)
+            c.isGlass -> Color.White.copy(alpha = .11f)
             highlighted -> c.accent.copy(alpha = if (c.isLight) .10f else .14f)
             c.isLight -> c.panel
             else -> c.foreground.copy(alpha = .055f)

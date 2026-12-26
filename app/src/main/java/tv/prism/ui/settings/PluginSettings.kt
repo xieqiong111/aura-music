@@ -734,6 +734,7 @@ internal fun PluginConfig(
             val themeName = remember(c) {
                 when {
                     c.background.luminance() > .5f -> "porcelain"
+                    c.isGlass -> "glass"
                     c.accent == c.foreground -> "mono"
                     else -> "gold"
                 }

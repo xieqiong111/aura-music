@@ -468,6 +468,7 @@ internal fun AppearanceSettings(
             Triple("gold", "极夜暖金", "温暖、沉浸"),
             Triple("porcelain", "晨光白瓷", "明亮、柔和"),
             Triple("mono", "静谧黑白", "纯粹、克制"),
+            Triple("glass", "液态玻璃", "通透、光影"),
         )
     fun pickTheme(value: String) {
         updatePreference("theme", value)

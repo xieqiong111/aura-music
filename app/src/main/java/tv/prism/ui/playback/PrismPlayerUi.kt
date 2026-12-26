@@ -4497,8 +4497,33 @@ fun PrismMiniPlayer(
                 /* No menu of its own: the Menu key must not fall through to 暂停. */
                 .onPreviewKeyEvent { it.key == Key.Menu && it.type == KeyEventType.KeyDown }
                 .then(upMemoryRoute)
-                .clip(shape).background(c.panel.copy(alpha = .97f))
-                .then(if (c.isLight) Modifier.border(1.dp, c.line, shape) else Modifier)
+                .clip(shape)
+                .then(
+                    if (c.isGlass) {
+                        Modifier
+                            .background(c.panel.copy(alpha = .58f))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = .16f), Color.Transparent),
+                                ),
+                            )
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = .48f),
+                                        Color.White.copy(alpha = .15f),
+                                        Color.White.copy(alpha = .30f),
+                                    ),
+                                ),
+                                shape,
+                            )
+                    } else {
+                        Modifier
+                            .background(c.panel.copy(alpha = .97f))
+                            .then(if (c.isLight) Modifier.border(1.dp, c.line, shape) else Modifier)
+                    },
+                )
                 .semantics { contentDescription = if (song == null) "搜索音乐" else "打开正在播放" }
                 .tvClickable(onOpen, if (song == null) null else onToggle),
         ) {

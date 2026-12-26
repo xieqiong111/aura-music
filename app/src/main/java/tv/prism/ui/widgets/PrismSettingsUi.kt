@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -213,7 +214,14 @@ internal fun SettingsButton(
     Row(modifier.heightIn(min = 36.dp).then(if (passive) Modifier else Modifier.auraFocus(shape, 1f, ring = if (primary) c.foreground else null))
         .clip(shape)
         .then(if (passive) Modifier.focusProperties { canFocus = false } else Modifier)
-        .background(if (primary) c.accent else c.panel)
+        .background(
+            when {
+                primary -> c.accent
+                c.isGlass -> Color.White.copy(alpha = .11f)
+                else -> c.panel
+            },
+        )
+        .then(if (c.isGlass && !primary) Modifier.border(1.dp, Color.White.copy(alpha = .28f), shape) else Modifier)
         .tvClickable(onClick = onClick, focusOnClick = !passive)
         .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -245,24 +253,75 @@ internal fun SettingsButton(
     ) {
         Box(
             Modifier.fillMaxWidth().height(86.dp).background(colors.background).drawBehind {
-                drawRect(
-                    Brush.linearGradient(
-                        0f to colors.glow.copy(alpha = .24f),
-                        .45f to colors.glow.copy(alpha = .06f),
-                        1f to Color.Transparent,
-                        start = Offset.Zero,
-                        end = Offset(size.width * .84f, size.height),
-                    ),
-                )
-                drawCircle(
-                    Brush.radialGradient(
-                        listOf(colors.glow.copy(alpha = .16f), Color.Transparent),
-                        center = center,
+                if (colors.isGlass) {
+                    drawRect(
+                        Brush.linearGradient(
+                            0f to Color(0xFF09111E),
+                            .52f to Color(0xFF0D1B30),
+                            1f to Color(0xFF0A1424),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        ),
+                    )
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Color(0xFF5BC8FF).copy(alpha = .38f), Color.Transparent),
+                            center = Offset(size.width * .22f, size.height * .20f),
+                            radius = size.width * .56f,
+                        ),
+                        radius = size.width * .56f,
+                        center = Offset(size.width * .22f, size.height * .20f),
+                    )
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Color(0xFF8B7CFF).copy(alpha = .30f), Color.Transparent),
+                            center = Offset(size.width * .80f, size.height * .78f),
+                            radius = size.width * .54f,
+                        ),
+                        radius = size.width * .54f,
+                        center = Offset(size.width * .80f, size.height * .78f),
+                    )
+                    val cardPadX = size.width * .18f
+                    val cardPadY = size.height * .18f
+                    val cardSize = Size(size.width - cardPadX * 2f, size.height - cardPadY * 2f)
+                    val cardRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = .13f),
+                        topLeft = Offset(cardPadX, cardPadY),
+                        size = cardSize,
+                        cornerRadius = cardRadius,
+                    )
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = .66f), Color(0xFF7DD3FC).copy(alpha = .24f), Color.White.copy(alpha = .36f)),
+                            start = Offset(cardPadX, cardPadY),
+                            end = Offset(cardPadX + cardSize.width, cardPadY + cardSize.height),
+                        ),
+                        topLeft = Offset(cardPadX, cardPadY),
+                        size = cardSize,
+                        cornerRadius = cardRadius,
+                        style = Stroke(1.dp.toPx()),
+                    )
+                } else {
+                    drawRect(
+                        Brush.linearGradient(
+                            0f to colors.glow.copy(alpha = .24f),
+                            .45f to colors.glow.copy(alpha = .06f),
+                            1f to Color.Transparent,
+                            start = Offset.Zero,
+                            end = Offset(size.width * .84f, size.height),
+                        ),
+                    )
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(colors.glow.copy(alpha = .16f), Color.Transparent),
+                            center = center,
+                            radius = size.minDimension * .46f,
+                        ),
                         radius = size.minDimension * .46f,
-                    ),
-                    radius = size.minDimension * .46f,
-                    center = center,
-                )
+                        center = center,
+                    )
+                }
             },
         ) {
             Canvas(Modifier.align(Alignment.Center).size(26.dp)) {

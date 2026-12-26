@@ -29,11 +29,55 @@
     --line:#383838; --ok:#B9B9B9; --bad:#D0D0D0;
     color-scheme:dark;
   }
+  body[data-theme="glass"]{
+    --bg:#09111E; --surface:rgba(255,255,255,.085); --raised:rgba(255,255,255,.14); --backdrop:#060C16;
+    --fg:#F5F8FF; --muted:#A6B9D0; --accent:#7DD3FC; --accent-fg:#071624;
+    --accent-soft:rgba(125,211,252,.18); --accent-border:rgba(125,211,252,.52);
+    --accent-glow:rgba(96,165,250,.32); --accent-track:rgba(125,211,252,.32);
+    --line:rgba(255,255,255,.20); --ok:#6EE7B7; --bad:#FCA5A5;
+    color-scheme:dark;
+  }
+  body[data-theme="glass"] .shell{
+    background:
+      radial-gradient(120% 55% at 14% 8%, rgba(91,200,255,.28), transparent 62%),
+      radial-gradient(100% 50% at 88% 14%, rgba(79,116,248,.24), transparent 60%),
+      radial-gradient(110% 55% at 22% 90%, rgba(139,124,255,.20), transparent 60%),
+      radial-gradient(90% 45% at 82% 84%, rgba(56,189,248,.16), transparent 60%),
+      linear-gradient(180deg, #09111E 0%, #0D1B30 52%, #0A1424 100%);
+    border-left-color:rgba(255,255,255,.14);
+    border-right-color:rgba(255,255,255,.14);
+  }
+  body[data-theme="glass"] .card,
+  body[data-theme="glass"] .top,
+  body[data-theme="glass"] .tabs,
+  body[data-theme="glass"] .status,
+  body[data-theme="glass"] .brand,
+  body[data-theme="glass"] .sheet{
+    background:rgba(255,255,255,.08);
+    backdrop-filter:blur(22px) saturate(180%);
+    -webkit-backdrop-filter:blur(22px) saturate(180%);
+    border-color:rgba(255,255,255,.22);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.24), 0 8px 24px rgba(0,0,0,.24);
+  }
+  body[data-theme="glass"] .chips button,
+  body[data-theme="glass"] .nav button,
+  body[data-theme="glass"] input:not([type="checkbox"]):not([type="range"]){
+    background:rgba(255,255,255,.09);
+    border-color:rgba(255,255,255,.22);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  body[data-theme="glass"] .chips button.on,
+  body[data-theme="glass"] .nav button.on{
+    background:var(--accent);
+    color:var(--accent-fg);
+    border-color:rgba(255,255,255,.55);
+  }
   body[data-reduce-motion="true"] *,body[data-reduce-motion="true"] *::before,body[data-reduce-motion="true"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html{margin:0;height:100%;overflow:hidden;background:#050506}
   html[data-theme="porcelain"]{background:#E1ECEF}
   html[data-theme="mono"]{background:#000000}
+  html[data-theme="glass"]{background:#060C16}
   body{margin:0;height:100vh;height:100dvh;overflow:hidden;background:var(--backdrop);color:var(--fg);
     font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
     transition:background .25s,color .25s}
@@ -1376,6 +1420,7 @@
           <button data-value="gold">极夜暖金</button>
           <button data-value="porcelain">晨光白瓷</button>
           <button data-value="mono">静谧黑白</button>
+          <button data-value="glass">液态玻璃</button>
         </div>
         <p class="meta">改的是电视界面的主题，本页面跟着同一套配色</p>
       </section>
