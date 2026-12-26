@@ -1,6 +1,7 @@
 -keepattributes *Annotation*
 -keep class music.aura.remote.RemoteMainActivity { *; }
 -keep class music.aura.remote.QrScannerActivity { *; }
+-keep class music.aura.remote.RemoteControlReceiver { *; }
 -dontwarn com.google.zxing.**
 -dontwarn okhttp3.**
 -dontwarn okio.**

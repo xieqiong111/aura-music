@@ -1,13 +1,25 @@
 package tv.prism.updates
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import tv.prism.BuildConfig
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
 import java.net.URLDecoder
+import java.util.concurrent.TimeUnit
+
+internal data class ProxyTestResult(
+    val ok: Boolean,
+    val latencyMs: Long,
+    val summary: String,
+)
 
 internal sealed interface GitHubProxyConfig {
     data object Direct : GitHubProxyConfig
@@ -200,6 +212,75 @@ internal object GitHubProxy {
             }
         }
         return builder.build()
+    }
+
+    internal fun modeLabel(config: GitHubProxyConfig): String = when (config) {
+        GitHubProxyConfig.Direct -> "直连"
+        is GitHubProxyConfig.NetworkProxy ->
+            if (config.type == Proxy.Type.SOCKS) "SOCKS5 代理" else "HTTP 代理"
+        is GitHubProxyConfig.UrlPrefix -> "HTTPS 反代"
+    }
+
+    internal fun formatTestSuccess(config: GitHubProxyConfig, latencyMs: Long): String =
+        "连接成功 · ${latencyMs.coerceAtLeast(0L)} ms（${modeLabel(config)}）"
+
+    suspend fun testConnectivity(
+        raw: String,
+        repository: String = BuildConfig.UPDATE_REPOSITORY,
+        baseClient: OkHttpClient? = null,
+    ): ProxyTestResult {
+        val config = try {
+            parse(raw)
+        } catch (e: IllegalArgumentException) {
+            return ProxyTestResult(false, 0L, e.message ?: "代理地址无效")
+        }
+        return withContext(Dispatchers.IO) {
+            val clientBase = baseClient ?: OkHttpClient.Builder()
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.SECONDS)
+                .followSslRedirects(false)
+                .build()
+            val client = applyToClient(clientBase, config)
+            val probeUrls = buildList {
+                add(rewriteUrl("https://api.github.com/repos/$repository/releases/latest", config))
+                if (config is GitHubProxyConfig.UrlPrefix) {
+                    add(rewriteUrl("https://github.com/$repository/releases/latest/download/latest.json", config))
+                }
+            }
+            var lastError = "未收到有效响应"
+            var lastLatency = 0L
+            for (url in probeUrls) {
+                val startNs = System.nanoTime()
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .get()
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "AuraMusic/${BuildConfig.VERSION_NAME}")
+                        .build()
+                    client.newCall(req).execute().use { res ->
+                        val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                        lastLatency = latencyMs
+                        if (res.isSuccessful) {
+                            return@withContext ProxyTestResult(true, latencyMs, formatTestSuccess(config, latencyMs))
+                        }
+                        lastError = "HTTP ${res.code}"
+                    }
+                } catch (e: IOException) {
+                    lastLatency = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                    lastError = e.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?.replace(Regex("https?://[^\\s]+"), "[url]")
+                        ?.take(80)
+                        ?: e.javaClass.simpleName
+                } catch (e: IllegalArgumentException) {
+                    lastLatency = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                    lastError = e.message?.take(80) ?: "地址无效"
+                }
+            }
+            ProxyTestResult(false, lastLatency, "连接失败：$lastError")
+        }
     }
 }
 

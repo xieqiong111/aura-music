@@ -57,6 +57,8 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
+    implementation("androidx.core:core:1.13.1")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.compose.foundation:foundation")

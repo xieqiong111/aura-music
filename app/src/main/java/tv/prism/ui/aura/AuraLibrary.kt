@@ -341,6 +341,10 @@ internal fun MainActivity.AuraLibraryPage(
     val visibleGroups = remember(groups, selectedKind, loc) {
         if (loc.kind == FnKind.SEARCH) groups.filter { it.next == selectedKind } else groups
     }
+    var trackSort by remember(loc, server) { mutableStateOf(FnTrackSort.DEFAULT) }
+    var groupSort by remember(loc, server) { mutableStateOf(FnGroupSort.DEFAULT) }
+    val displayTracks = remember(tracks, trackSort) { FnSortPolicy.sortTracks(tracks, trackSort) }
+    val displayGroups = remember(visibleGroups, groupSort) { FnSortPolicy.sortGroups(visibleGroups, groupSort) }
     val showSongs = selectedKind == null
     val currentKey = queue.getOrNull(queueIndex)?.key
     val currentLastFocused by rememberUpdatedState(lastFocused)
@@ -398,7 +402,7 @@ internal fun MainActivity.AuraLibraryPage(
             val tileWidth = ((maxHeight - 118.dp) / 2 - 25.dp).coerceIn(96.dp, 132.dp)
             kotlin.math.ceil((maxWidth - 4.dp) / (tileWidth + 12.dp)).toInt().coerceIn(5, 9)
         } else (maxWidth.value / 146).toInt().coerceIn(2, 8)
-        val shelves = remember(visibleGroups, columns) { visibleGroups.chunked(columns) }
+        val shelves = remember(displayGroups, columns) { displayGroups.chunked(columns) }
         LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(when {
                 manage -> 10.dp
                 fitSongs -> 3.dp
@@ -459,12 +463,21 @@ internal fun MainActivity.AuraLibraryPage(
                             if (inlinePlay && tracks.isNotEmpty()) {
                                 PrismAction(if (more) "播放已载入" else "全部播放", {
                                     onOpenPlayerOrigin(top.requester)
-                                    playCollection(tracks)
+                                    playCollection(displayTracks)
                                 }, toCategory, primary = true, icon = "play")
                                 PrismAction("随机播放", {
                                     onOpenPlayerOrigin(top.requester)
-                                    playCollection(tracks, true)
+                                    playCollection(displayTracks, true)
                                 }, toCategory, icon = "shuffle")
+                            }
+                            if (showSongs && tracks.size > 1) {
+                                PrismAction("排序：${trackSort.label}", {
+                                    trackSort = FnSortPolicy.nextTrackSort(trackSort)
+                                }, toCategory, icon = "list")
+                            } else if (visibleGroups.size > 1) {
+                                PrismAction("排序：${groupSort.label}", {
+                                    groupSort = FnSortPolicy.nextGroupSort(groupSort)
+                                }, toCategory, icon = "list")
                             }
                             PrismAction(if (loc.kind == FnKind.RANDOM) "换一批" else "刷新",
                                 { forceNext = true; seq++ }, modifier.focusAnchor(top).then(toCategory), icon = "refresh")
@@ -564,11 +577,11 @@ internal fun MainActivity.AuraLibraryPage(
                         }
                         PrismAction(if (more || fullCollectionLabel != null) "播放已载入" else "全部播放", {
                             onOpenPlayerOrigin(top.requester)
-                            playCollection(tracks)
+                            playCollection(displayTracks)
                         }, icon = "play", primary = fullCollectionLabel == null)
                         if (fullCollectionLabel == null) PrismAction("随机播放", {
                             onOpenPlayerOrigin(top.requester)
-                            playCollection(tracks, true)
+                            playCollection(displayTracks, true)
                         }, icon = "shuffle")
                         Text("长按歌曲打开菜单", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
                     }
@@ -611,24 +624,24 @@ internal fun MainActivity.AuraLibraryPage(
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                if (showSongs) itemsIndexed(tracks, key = { _, song -> "s:" + song.key }, contentType = { _, _ -> "track" }) { i, song ->
+                if (showSongs) itemsIndexed(displayTracks, key = { _, song -> "s:" + song.key }, contentType = { _, _ -> "track" }) { i, song ->
                     val origin = remember { FocusRequester() }
                     PrismTrackRow(song, i, {
                         onOpenPlayerOrigin(origin)
                         lastFocused = origin to i
-                        playQueue(tracks, i)
+                        playQueue(displayTracks, i)
                     },
                         modifier = Modifier.focusRequester(origin).keepFocusVisible()
                             .focusProperties {
                                 left = miniFocus
-                                if (i == tracks.lastIndex && !more && !pageFailed) down = miniFocus
+                                if (i == displayTracks.lastIndex && !more && !pageFailed) down = miniFocus
                             },
                         favorite = remember(song, mutationSeq) { repo.isFavorite(song) }, highlight = loc.query, current = song.key == currentKey, showSource = false,
                         rowHeight = trackHeight, showDuration = porcelain4k && maxWidth >= 760.dp,
                         qualityTag = remember(song) { fnTrackQualityTag(song.data.optJSONObject("fnSource")) },
                         onFocus = {
                             lastFocused = origin to i
-                            if (!pageFailed && i >= tracks.size - 5) nextPage()
+                            if (!pageFailed && i >= displayTracks.size - 5) nextPage()
                         },
                         onLongPress = { songOrigin = origin; target = song })
                 }

@@ -487,7 +487,57 @@ class MainActivity : ComponentActivity() {
     internal var playerIdleEnabled by mutableStateOf(false)
     internal var playerIdleMinutes by mutableIntStateOf(5)
     internal var playerIdleAction by mutableStateOf("gallery")
+    internal var sleepTimerState by mutableStateOf(tv.prism.playback.SleepTimerState())
+    internal var sleepTimerLabel by mutableStateOf("关闭")
+    private var sleepTimerJob: Job? = null
     private var activeDeviceProfile = DeviceProfile()
+
+    internal fun setSleepTimer(presetId: String) {
+        val preset = tv.prism.playback.SleepTimerPolicy.fromId(presetId) ?: return
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        when (preset) {
+            tv.prism.playback.SleepTimerPreset.OFF -> {
+                sleepTimerState = tv.prism.playback.SleepTimerState()
+                sleepTimerLabel = "关闭"
+                status = "已关闭睡眠定时"
+            }
+            tv.prism.playback.SleepTimerPreset.END_OF_TRACK -> {
+                sleepTimerState = tv.prism.playback.SleepTimerState(mode = preset.id)
+                sleepTimerLabel = "播完本首"
+                status = "睡眠定时：播完本首后暂停"
+            }
+            else -> {
+                val endsAt = android.os.SystemClock.elapsedRealtime() + preset.durationMs
+                val next = tv.prism.playback.SleepTimerState(mode = preset.id, endsAtElapsedMs = endsAt)
+                sleepTimerState = next
+                sleepTimerLabel = next.displayLabel(android.os.SystemClock.elapsedRealtime())
+                status = "睡眠定时：${preset.label}后暂停"
+                sleepTimerJob = lifecycleScope.launch {
+                    while (true) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val remaining = next.remainingMs(now)
+                        sleepTimerLabel = next.displayLabel(now)
+                        if (remaining <= 0L) {
+                            controller?.pause()
+                            playing = false
+                            if (playerOpen) playerScreenOff = true
+                            sleepTimerState = tv.prism.playback.SleepTimerState()
+                            sleepTimerLabel = "关闭"
+                            status = "睡眠定时已到，已暂停播放"
+                            break
+                        }
+                        delay(if (remaining <= 60_000L) 1_000L else 15_000L)
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun stepSleepTimer(dir: Int) {
+        val next = tv.prism.playback.SleepTimerPolicy.nextPreset(sleepTimerState.mode, dir)
+        setSleepTimer(next.id)
+    }
 
     private fun purgeLegacyDisplayPreferences() {
         val appearance = getSharedPreferences("appearance", MODE_PRIVATE)
@@ -744,7 +794,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun externalLyricRacer(song: Song, externalSources: Set<String>): RaceOutcome<LyricPayload> =
-        when (val external = LyricSources.fetchExternal(song, externalSources)) {
+        when (val external = LyricSources.fetchExternal(song, externalSources, preferTranslation = subLyrics)) {
             is LyricLookup.Found -> RaceOutcome.Hit(external.payload)
             LyricLookup.Missing -> RaceOutcome.Miss
             LyricLookup.Failed -> RaceOutcome.Failed()
@@ -755,7 +805,7 @@ class MainActivity : ComponentActivity() {
         val base = when {
             externalSources.isEmpty() -> pluginLyric(plugin, song)
             plugin.id == tv.prism.fn.FnMusic.ID ->
-                pluginLyric(plugin, song) ?: (LyricSources.fetchExternal(song, externalSources) as? LyricLookup.Found)?.payload
+                pluginLyric(plugin, song) ?: (LyricSources.fetchExternal(song, externalSources, preferTranslation = subLyrics) as? LyricLookup.Found)?.payload
             else -> when (val race = headStartRace(
                 headStartMs = lyricHeadStartMs,
                 enableFallback = true,
@@ -1096,6 +1146,19 @@ class MainActivity : ComponentActivity() {
         if (playbackState != Player.STATE_ENDED || queue.isEmpty() || playbackPhase == PlaybackPhase.Failed ||
             playbackPhase == PlaybackPhase.Finished) return
         ActiveQueue.listenKey = ""
+        if (sleepTimerState.endOfTrack) {
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+            sleepTimerState = tv.prism.playback.SleepTimerState()
+            sleepTimerLabel = "关闭"
+            positionMs = durationMs
+            playbackPhase = PlaybackPhase.Finished
+            controller?.pause()
+            playing = false
+            if (playerOpen) playerScreenOff = true
+            reportPlayback("睡眠定时：本首播完已暂停")
+            return
+        }
         when {
             ActiveQueue.radio -> step(1)
             playMode == PlaybackMode.REPEAT_ONE -> {
@@ -3084,7 +3147,7 @@ class MainActivity : ComponentActivity() {
                         LyricLookup.Failed -> error("歌词源连接失败")
                     }
                     externalSources.isEmpty() -> pluginLyric(plugin, song)
-                    plugin.id == tv.prism.fn.FnMusic.ID -> pluginLyric(plugin, song) ?: (LyricSources.fetchExternal(song, externalSources) as? LyricLookup.Found)?.payload
+                    plugin.id == tv.prism.fn.FnMusic.ID -> pluginLyric(plugin, song) ?: (LyricSources.fetchExternal(song, externalSources, preferTranslation = subLyrics) as? LyricLookup.Found)?.payload
                     else -> when (val race = headStartRace(
                         headStartMs = lyricHeadStartMs,
                         enableFallback = true,
@@ -3632,6 +3695,10 @@ class MainActivity : ComponentActivity() {
             "githubProxy" -> {
                 appUpdates.setGithubProxy(value)
             }
+            "sleepTimer" -> {
+                require(tv.prism.playback.SleepTimerPolicy.fromId(value) != null) { "未知睡眠定时" }
+                setSleepTimer(value)
+            }
             "lyricLrclib", "lyricKugou", "lyricNetease" -> {
                 val enabled = value.toBooleanStrictOrNull() ?: error("开关值无效")
                 val preference = when (key) {
@@ -3896,6 +3963,8 @@ class MainActivity : ComponentActivity() {
                 fnConnected = tv.prism.fn.FnMusic.get(this@MainActivity).activeId != null,
                 githubProxy = if (partyMode) "" else tv.prism.updates.GitHubProxy.safeEditableValue(appUpdates.state.value.githubProxy),
                 githubProxySummary = if (partyMode) "" else tv.prism.updates.GitHubProxy.displaySummary(appUpdates.state.value.githubProxy),
+                sleepTimerMode = sleepTimerState.mode,
+                sleepTimerLabel = sleepTimerLabel,
             )
             sources(plugins, importTarget, importCapableCount, pluginReplacements.firstOrNull(), partyMode = partyMode)
             if (partyMode) {

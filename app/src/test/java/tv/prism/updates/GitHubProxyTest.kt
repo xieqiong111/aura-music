@@ -116,4 +116,29 @@ class GitHubProxyTest {
         assertEquals("192.168.1.2", socksAddr.hostString)
         assertEquals(7891, socksAddr.port)
     }
+
+    @Test
+    fun formatsTestConnectivityMessagesWithoutLeakingSecrets() {
+        assertEquals("连接成功 · 42 ms（直连）", GitHubProxy.formatTestSuccess(GitHubProxyConfig.Direct, 42L))
+        assertEquals(
+            "连接成功 · 0 ms（HTTP 代理）",
+            GitHubProxy.formatTestSuccess(GitHubProxy.parse("http://user:pass@192.168.1.2:7890"), -5L),
+        )
+        assertEquals(
+            "连接成功 · 120 ms（SOCKS5 代理）",
+            GitHubProxy.formatTestSuccess(GitHubProxy.parse("socks5://user:pass@192.168.1.2:7891"), 120L),
+        )
+        assertEquals(
+            "连接成功 · 88 ms（HTTPS 反代）",
+            GitHubProxy.formatTestSuccess(GitHubProxy.parse("https://gh-proxy.com/"), 88L),
+        )
+    }
+
+    @Test
+    fun testConnectivityFailsFastOnInvalidProxy() = kotlinx.coroutines.runBlocking {
+        val result = GitHubProxy.testConnectivity("http://192.168.1.2:99999")
+        assertFalse(result.ok)
+        assertEquals(0L, result.latencyMs)
+        assertTrue(result.summary.isNotBlank())
+    }
 }

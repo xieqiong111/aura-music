@@ -40,7 +40,13 @@
   - 音频工作台与手机 H5 严格分四层呈现：**【1. 源格式】 → 【2. 解码格式】 → 【3. 应用输出】 → 【4. 终端实际输入】**，绝不将文件名、曲库登记或源码参数伪装成终端 bit-perfect 或功放已激活对象音频。
 - **TCL Q10L Pro 大屏遥控焦点与事件驱动路由切换**
   - 为 `AuraLibrary`、`AuraAudioPanel`、`AuraEqEditor` 纵向滚动容器接入单次边缘对齐规格 `rememberEdgeBringIntoViewSpec(12.dp)`，并以 `ChoicePopup` 替代横向多芯片行，避免左右键被横向焦距拦截、杜绝长按上下键抖动回弹。
-  - 结合系统 `AudioManager.AudioDeviceCallback`、`AudioTrack.OnRoutingChangedListener` 与 450 ms 防抖状态机 `RouteSwitchCoordinator` 合并 HDMI/eARC/CEC 握手抖动，大幅降低常驻轮询频率，提升 8 小时以上长时播放稳定性。
+  - 统一列表返回直达顶部导航菜单、随时直达底部迷你播放条；结合系统 `AudioManager.AudioDeviceCallback`、`AudioTrack.OnRoutingChangedListener` 与 450 ms 防抖状态机 `RouteSwitchCoordinator` 合并 HDMI/eARC/CEC 握手抖动。
+- **视觉、体验与双端协同（v0.13.1 – v1.4.0）**
+  - **液态玻璃主题（`glass`）与 4K 性能优化**：电视端采用预烘焙极光背景、合并高光玻璃材质与 `drawWithCache` 缓存画笔，播放页 HUD/圆形按钮/菜单同步深度玻璃化；手机遥控端仅在固定顶栏/底栏/弹层启用轻量模糊，滚动卡片采用零模糊渐变玻璃。
+  - **Apple Music 风格背景与歌词翻译增强**：电视与手机同步支持随封面色变动的 4 角动态背景、歌词关闭开关、放大沉浸模式、行内翻译识别（按 QQ 音乐样式置于歌词下方）以及开启翻译时的多词源智能优选。
+  - **睡眠定时与飞牛曲库排序**：TV 与手机遥控双端同步支持 15/30/45/60 分钟及「播完本首」睡眠定时（到点自动暂停并熄屏）；飞牛曲库支持按默认/歌名/歌手/时长或名称排序。
+  - **GitHub 代理与一键测速**：电视与手机均支持 HTTP、SOCKS5 代理及 HTTPS 加速反代前缀，并内置一键连通性与延迟测试（不影响飞牛 NAS，保留 SHA-256 校验）。
+  - **独立手机遥控 App（`Aura-Remote.apk`）**：`music.aura.remote` 原生支持 Camera2 扫码连接、mDNS 局域网发现、断线/换 IP 自动重连、通知栏快捷切歌控制（上一首 / 播放暂停 / 下一首）与应用内自更新（含可选 GitHub 代理）。
 - **保留原版 PrismAura TV 体验与进程隔离**
   - 完整保留原版播放器 UI、逐字歌词动效、OLED 防烧屏画框、聚会点歌台与三进程架构（UI 主进程、`:player` 播放进程、`:plugins` 插件进程）；纯使用 Android 系统解码器，不捆绑 FFmpeg 或软解库。
 

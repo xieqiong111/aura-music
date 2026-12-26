@@ -832,6 +832,8 @@ internal fun PrismPlayer(
     oledPixelShift: Boolean = true,
     playerIdleMinutes: Int = 0,
     playerIdleAction: String = "gallery",
+    sleepTimerLabel: String = "关闭",
+    onSleepTimerStep: (Int) -> Unit = {},
 ) {
     val c = LocalPrismColors.current
     val motion = LocalAuraMotion.current
@@ -1991,6 +1993,7 @@ internal fun PrismPlayer(
                 onMv = if (hasMv) onMv else null,
                 onFontLevel = onLyricFontLevel, onSubLyrics = onSubLyrics, onCalibration = onLyricCalibration,
                 onMode = onShuffle, onModeStep = onModeStep, onRadio = onRadioToggle,
+                sleepTimerLabel = sleepTimerLabel, onSleepTimerStep = onSleepTimerStep,
             )
         }
     }
@@ -2189,12 +2192,20 @@ private fun PlayerIcon(
     /* The gold hairline has to sit a step darker on porcelain or it disappears into the paper. */
     val idleAlpha = if (c.isLight) .42f else .15f
     val bgColor = when {
+        c.isGlass && focused -> Color.White.copy(alpha = .20f)
+        c.isGlass && active -> Color.White.copy(alpha = .17f)
+        c.isGlass -> Color.White.copy(alpha = .09f)
         active && c.isLight -> c.accent.copy(alpha = if (focused) .28f else .16f)
         active -> c.accent.copy(alpha = if (focused) .34f else .20f)
         else -> c.accent.copy(alpha = .14f * focusAmt)
     }
     val borderAlpha = if (active) maxOf(.68f, idleAlpha + (1f - idleAlpha) * focusAmt)
         else idleAlpha + (1f - idleAlpha) * focusAmt
+    val borderColor = if (c.isGlass) {
+        Color.White.copy(alpha = if (focused) .68f else if (active) .52f else .24f)
+    } else {
+        c.accent.copy(alpha = borderAlpha)
+    }
     Box(
         modifier.size(size)
             .then(if (!enabled) Modifier.focusProperties { canFocus = false } else Modifier)
@@ -2235,7 +2246,7 @@ private fun PlayerIcon(
             }
             .clip(CircleShape)
             .background(bgColor)
-            .border((1f + focusAmt).dp, c.accent.copy(alpha = borderAlpha), CircleShape)
+            .border((1f + focusAmt).dp, borderColor, CircleShape)
             .then(
                 if (enabled) {
                     Modifier.hoverable(hoverInteraction)
@@ -2884,7 +2895,25 @@ private fun Immersion(
     }
 }
 
+private val GlassHudFillBrush = Brush.linearGradient(
+    listOf(Color(0xA6142338), Color(0x800B1626)),
+)
+private val GlassHudRimBrush = Brush.linearGradient(
+    listOf(Color.White.copy(alpha = .52f), Color(0xFF7DD3FC).copy(alpha = .20f), Color.White.copy(alpha = .28f)),
+)
+
 private fun Modifier.playbackHudGlassSurface(shape: Shape, c: PrismColors, tier: AuraVisualTier): Modifier {
+    if (c.isGlass) {
+        return if (tier == AuraVisualTier.Lite) {
+            this.clip(shape)
+                .background(Color(0xB30F1D30), shape)
+                .border(1.dp, Color.White.copy(alpha = .32f), shape)
+        } else {
+            this.clip(shape)
+                .background(GlassHudFillBrush, shape)
+                .border(1.dp, GlassHudRimBrush, shape)
+        }
+    }
     val isLight = c.panel.luminance() > .5f
     val fill = if (isLight) c.panel.copy(alpha = .72f) else c.panel.copy(alpha = .50f)
     if (tier == AuraVisualTier.Lite) {
@@ -3406,6 +3435,7 @@ private fun PlayerMenu(
     onOtherSources: (() -> Unit)?, onMv: (() -> Unit)? = null,
     onFontLevel: (String) -> Unit, onSubLyrics: (Boolean) -> Unit, onCalibration: (Long) -> Unit,
     onMode: () -> Unit, onModeStep: (Int) -> Unit, onRadio: () -> Unit,
+    sleepTimerLabel: String = "关闭", onSleepTimerStep: (Int) -> Unit = {},
     startRowId: String? = null,
 ) {
     val c = LocalPrismColors.current
@@ -3488,6 +3518,8 @@ private fun PlayerMenu(
             PlaybackMode.REPEAT_ONE -> "repeatOne"
             PlaybackMode.SHUFFLE -> "shuffle"
         }, group = 2))
+        add(MenuEntry("sleepTimer", "睡眠定时", sleepTimerLabel, false, RowKind.Step,
+            icon = "history", canUp = true, canDown = true, group = 2))
         add(MenuEntry("radio", "极光电台", if (radioLoading) "准备中" else "", radioLoading, RowKind.Toggle,
             on = radioActive, icon = "radio", group = 2))
     }
@@ -3614,6 +3646,7 @@ private fun PlayerMenu(
             "immersionZoom" -> onImmersionZoom(!immersionZoom)
             "showLyrics" -> onShowLyrics(!showLyrics)
             "mode" -> onMode()
+            "sleepTimer" -> onSleepTimerStep(1)
             "radio" -> if (!radioLoading) onRadio()
             "font" -> {
                 val i = lyricFontLevels.indexOf(fontLevel).coerceAtLeast(0)
@@ -3640,6 +3673,7 @@ private fun PlayerMenu(
         when (entry.id) {
             "quality" -> stepQuality(dir)
             "mode" -> onModeStep(dir)
+            "sleepTimer" -> onSleepTimerStep(dir)
             "radio" -> if (!radioLoading && (dir > 0) != radioActive) onRadio()
             "font" -> stepFont(dir)
             "showLyrics" -> onShowLyrics(dir > 0)
@@ -3822,7 +3856,7 @@ private fun PlayerMenu(
                         Box(Modifier.fillMaxWidth().height(1.dp).background(c.foreground.copy(alpha = .09f)))
                     }
                 }
-                val edgeFade = c.panel.copy(alpha = if (tier == AuraVisualTier.Rich) .92f else 1f)
+                val edgeFade = if (c.isGlass) Color.Transparent else c.panel.copy(alpha = if (tier == AuraVisualTier.Rich) .92f else 1f)
                 Box(Modifier.weight(1f, fill = false)) {
                     Column(
                         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(horizontal = 10.dp, vertical = 2.dp),

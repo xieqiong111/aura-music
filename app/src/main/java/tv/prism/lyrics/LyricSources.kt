@@ -116,11 +116,26 @@ internal object LyricSources {
         }
     }
 
-    internal suspend fun fetchExternal(song: Song, sources: Set<String>): LyricLookup =
+    internal fun hasTranslationContent(payload: LyricPayload): Boolean =
+        payload.translation.isNotBlank() ||
+            payload.lines().any { !it.translation.isNullOrBlank() || it.supportingLines.isNotEmpty() }
+
+    internal fun pickBestExternal(results: List<LyricLookup>, preferTranslation: Boolean): LyricLookup =
+        results.filterIsInstance<LyricLookup.Found>()
+            .maxByOrNull { found ->
+                val bonus = if (preferTranslation && hasTranslationContent(found.payload)) 45 else 0
+                found.payload.score + bonus
+            }
+            ?: if (LyricLookup.Failed in results) LyricLookup.Failed else LyricLookup.Missing
+
+    internal suspend fun fetchExternal(
+        song: Song,
+        sources: Set<String>,
+        preferTranslation: Boolean = false,
+    ): LyricLookup =
         coroutineScope {
             val results = sources.map { id -> async { lookup(id, song) } }.awaitAll()
-            results.filterIsInstance<LyricLookup.Found>().maxByOrNull { it.payload.score }
-                ?: if (LyricLookup.Failed in results) LyricLookup.Failed else LyricLookup.Missing
+            pickBestExternal(results, preferTranslation)
         }
 
     private fun normalize(value: String): String = value.lowercase()

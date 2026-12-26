@@ -517,6 +517,7 @@ internal class PhoneRemoteCommands(
         val page: (String) -> Unit,
         val backup: suspend () -> String,
         val restore: (String) -> Unit,
+        val testGithubProxy: (suspend (String) -> Pair<Boolean, String>)? = null,
     )
 
     data class AccountSheetPage(
@@ -1025,6 +1026,10 @@ internal class PhoneRemoteCommands(
                 app.page(value)
             }
             "backup" -> return JSONObject().put("ok", true).put("data", app.backup()).toString()
+            "testGithubProxy" -> {
+                val (ok, summary) = app.testGithubProxy?.invoke(value) ?: error("当前不支持代理测试")
+                return JSONObject().put("ok", ok).put(if (ok) "message" else "error", summary).toString()
+            }
             "restore" -> {
                 require(value.isNotEmpty()) { "备份内容为空" }
                 app.restore(value)
@@ -1270,6 +1275,8 @@ internal class PhoneRemoteSnapshot {
         fnConnected: Boolean = false,
         githubProxy: String = "",
         githubProxySummary: String = "",
+        sleepTimerMode: String = "off",
+        sleepTimerLabel: String = "关闭",
     ) {
         json.put("preferredQuality", preferredQuality)
             .put("hideHeading", hideHeading)
@@ -1282,6 +1289,8 @@ internal class PhoneRemoteSnapshot {
             .put("fnConnected", fnConnected)
             .put("githubProxy", githubProxy)
             .put("githubProxySummary", githubProxySummary)
+            .put("sleepTimerMode", sleepTimerMode)
+            .put("sleepTimerLabel", sleepTimerLabel)
             .put("theme", theme)
             .put("reduceMotion", reduceMotion)
             .put("oledPixelShift", oledPixelShift)

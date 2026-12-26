@@ -1479,6 +1479,7 @@
           <button type="button" class="setting setting-choice" data-preference="playerIdleMinutes" aria-haspopup="dialog"><span class="setting-copy"><b>等待时长</b><small>持续无按键达到该时长后自动触发</small></span><span class="setting-value"></span></button>
           <button type="button" class="setting setting-choice" data-preference="playerIdleAction" aria-haspopup="dialog"><span class="setting-copy"><b>护屏进入模式</b><small>触发自动护屏时切入的目标画面</small></span><span class="setting-value"></span></button>
         </div>
+        <button type="button" class="setting setting-choice" data-preference="sleepTimer" aria-haspopup="dialog"><span class="setting-copy"><b>睡眠定时</b><small>到点自动暂停播放并熄屏</small></span><span class="setting-value"></span></button>
       </section>
       <section class="card">
         <p class="eyebrow">推荐与首页</p>
@@ -1492,10 +1493,12 @@
         <p class="eyebrow">GitHub 代理</p>
         <p class="meta" id="github-proxy-summary">未设置（直连 GitHub）</p>
         <input id="github-proxy-input" type="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.2:7890 / socks5://... / https://反代/">
-        <div class="nav" style="grid-template-columns:1fr 1fr;margin-top:8px">
+        <div class="nav" style="grid-template-columns:1fr 1fr 1fr;margin-top:8px">
           <button type="button" id="github-proxy-save">保存代理</button>
+          <button type="button" id="github-proxy-test">测试连接</button>
           <button type="button" id="github-proxy-clear">恢复直连</button>
         </div>
+        <p class="meta" id="github-proxy-test-result" role="status" aria-live="polite" hidden></p>
         <p class="meta">支持 HTTP、SOCKS5 代理或 HTTPS 加速反代；仅用于 GitHub 更新与 GitHub 音源，不影响飞牛 NAS。</p>
       </section>
 
@@ -1602,7 +1605,7 @@
   var sample = {songKey:"demo-track",hasCover:true,previewCover:sampleCover,album:"午后录音",partyMode:false,playbackPhase:"Ready",playbackMessage:"",advancing:true,seekable:true,hideHeading:true,lyricLrclib:false,lyricKugou:false,lyricNetease:false,hasMv:true,mvActive:false,mvTitle:"",mvArtist:"",mvQuality:"",mvLoop:false,mvSpeed:1,mvFill:false,mvCanPrev:false,mvCanNext:false,mvStatus:"",title:"Shiranai Monogatari",artist:"supercell",source:"飞牛音乐",playing:true,position:72000,duration:341000,
     streamSpec:"768 kbps · 5.1 声道 · 源码直通",audioPrimary:"Dolby Atmos",dolbyBadge:"Dolby Atmos",streamBadges:["Dolby Atmos","768 kbps","5.1 声道","源码直通"],
     quality:"high",preferredQuality:"high",qualityLabel:"无损",theme:"gold",mode:"sequential",miniLyrics:false,playerLyrics:true,immersionZoom:false,fnConnected:true,queueSize:12,queueIndex:3,favorite:true,
-    radioActive:false,personalRadarActive:false,personalRadarSource:"",personalRadarLoading:false,autoSourceFallback:false,reduceMotion:false,oledPixelShift:true,playerIdleEnabled:false,playerIdleMinutes:5,playerIdleAction:"gallery",lyricFontLevel:"标准",subLyrics:true,pluginWorkerLimit:0,homeShelves:[],githubProxy:"",githubProxySummary:"",
+    radioActive:false,personalRadarActive:false,personalRadarSource:"",personalRadarLoading:false,autoSourceFallback:false,reduceMotion:false,oledPixelShift:true,playerIdleEnabled:false,playerIdleMinutes:5,playerIdleAction:"gallery",sleepTimerMode:"off",sleepTimerLabel:"关闭",lyricFontLevel:"标准",subLyrics:true,pluginWorkerLimit:0,homeShelves:[],githubProxy:"",githubProxySummary:"",
     status:"正在播放：客厅练习曲",page:"home",playerOpen:false,online:true,
     searchType:"music",searchTypeOptions:[{id:"music",label:"歌曲"},{id:"artist",label:"歌手"},{id:"album",label:"专辑"},{id:"sheet",label:"歌单"}],
     searchSources:[],
@@ -2206,6 +2209,8 @@
     if (proxyInput && document.activeElement !== proxyInput && Object.prototype.hasOwnProperty.call(s, "githubProxy")) {
       proxyInput.value = s.githubProxy || "";
     }
+    var sleepBtn = document.querySelector('.setting-choice[data-preference="sleepTimer"] .setting-value');
+    if (sleepBtn) sleepBtn.textContent = s.sleepTimerLabel || "关闭";
     var shelves = s.homeShelves || [];
     var signature = JSON.stringify(shelves.map(function(shelf){ return [shelf.id, shelf.name]; }));
     if (signature !== shelvesSignature){
@@ -2228,6 +2233,7 @@
     if (key === "lyricFontLevel") return ["小","标准","大","特大"].map(function(id){ return {id:id,label:id}; });
     if (key === "playerIdleMinutes") return [{id:"3",label:"3 分钟"},{id:"5",label:"5 分钟"},{id:"10",label:"10 分钟"}];
     if (key === "playerIdleAction") return [{id:"gallery",label:"氛围画框"},{id:"immersion",label:"沉浸歌词"},{id:"zoom_immersion",label:"放大沉浸"},{id:"screen_off",label:"纯黑熄屏"}];
+    if (key === "sleepTimer") return [{id:"off",label:"关闭"},{id:"15m",label:"15 分钟"},{id:"30m",label:"30 分钟"},{id:"45m",label:"45 分钟"},{id:"60m",label:"60 分钟"},{id:"track",label:"播完本首"}];
     var capability = key === "recommendationSource" ? "supportsRecommendations" : key === "chartSource" ? "supportsCharts" : null;
     return capability ? (s.sources || []).filter(function(source){ return source.enabled && source[capability]; }).map(function(source){ return {id:source.id,label:source.name}; }) : [];
   }
@@ -3907,6 +3913,7 @@
     html += '<button class="sheet-option" data-am-act="immersionZoom"><span>放大沉浸式</span><small>' + (state.immersionZoom ? "已开启" : "已关闭") + '</small></button>';
     html += '<button class="sheet-option" data-am-act="quality"><span>音源档位</span><small>' + esc(state.qualityLabel || qualityName(state.quality || "standard")) + '</small></button>';
     html += '<button class="sheet-option" data-am-act="mode"><span>播放模式</span><small>' + esc(modeShort[state.mode] || "顺序") + '</small></button>';
+    html += '<button class="sheet-option" data-am-act="sleepTimer"><span>睡眠定时</span><small>' + esc(state.sleepTimerLabel || "关闭") + '</small></button>';
     html += '<button class="sheet-option" data-am-act="player"><span>' + (state.playerOpen ? "关闭电视播放器" : "打开电视播放器") + '</span></button>';
     openSheet((state.title || "更多操作"), html, "amMore");
   }
@@ -4089,6 +4096,7 @@
         var act = amBtn.getAttribute("data-am-act");
         if (act === "quality") showQuality();
         else if (act === "mode") showMode();
+        else if (act === "sleepTimer") showPreference("sleepTimer");
         else if (act === "playerLyrics"){
           var nextLyrics = state && state.playerLyrics === false;
           send("preference", JSON.stringify({key:"playerLyrics", value:String(nextLyrics)}), function(){ closeSheet(); poll(); toast(nextLyrics ? "已开启电视播放页歌词" : "已关闭电视播放页歌词"); });
@@ -4369,6 +4377,27 @@
   if ($("github-proxy-clear")){
     $("github-proxy-clear").addEventListener("click", function(){
       saveGithubProxy("");
+    });
+  }
+  if ($("github-proxy-test")){
+    $("github-proxy-test").addEventListener("click", function(){
+      var input = $("github-proxy-input");
+      var btn = $("github-proxy-test");
+      var out = $("github-proxy-test-result");
+      var value = input ? input.value.trim() : "";
+      if (preview){
+        if (out){ out.hidden = false; out.textContent = "预览模式：模拟连接成功 · 42 ms"; }
+        toast("预览模式：连接成功");
+        return;
+      }
+      if (btn){ btn.disabled = true; btn.textContent = "测试中…"; }
+      if (out){ out.hidden = false; out.textContent = "正在测试连接…"; }
+      send("testGithubProxy", value, function(ok, res){
+        if (btn){ btn.disabled = false; btn.textContent = "测试连接"; }
+        var msg = (res && (res.message || res.error)) || (ok ? "连接成功" : "连接失败");
+        if (out){ out.hidden = false; out.textContent = msg; }
+        toast(msg);
+      });
     });
   }
 

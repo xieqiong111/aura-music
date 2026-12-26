@@ -981,6 +981,10 @@ internal fun MainActivity.PrismApp() {
                     },
                     backup = { withContext(Dispatchers.IO) { LibraryBackup.build(this@PrismApp, library, plugins).toString() } },
                     restore = ::restorePhoneBackup,
+                    testGithubProxy = { raw ->
+                        val result = GitHubProxy.testConnectivity(raw)
+                        result.ok to result.summary
+                    },
                 ),
                 accountFeeds = PhoneRemoteCommands.AccountFeeds(
                     resolvePlugin = { id -> plugins.state.value.plugins.firstOrNull { it.id == id } },
@@ -3650,7 +3654,9 @@ internal fun MainActivity.PrismApp() {
                                 onMenuStartConsumed = { playerMenuRestoreRow = null },
                                 oledPixelShift = oledPixelShift,
                                 playerIdleMinutes = if (playerIdleEnabled) playerIdleMinutes else 0,
-                                playerIdleAction = playerIdleAction)
+                                playerIdleAction = playerIdleAction,
+                                sleepTimerLabel = sleepTimerLabel,
+                                onSleepTimerStep = { dir -> stepSleepTimer(dir) })
                         }
                     }
                     /* 幕布：渐隐时盖住正在淡出的播放器；唤醒时播放器先回到幕布下，再渐亮出来。
@@ -3801,6 +3807,7 @@ internal fun MainActivity.PrismApp() {
                     }
                 },
                 onDismiss = { githubProxyDialogOpen = false },
+                onTest = { raw -> GitHubProxy.testConnectivity(raw) },
             )
             var subjectHint by remember(resolvingSubject) { mutableStateOf(false) }
             LaunchedEffect(resolvingSubject) {

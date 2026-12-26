@@ -1,10 +1,12 @@
 package music.aura.remote
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -42,6 +44,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
@@ -58,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -78,6 +83,14 @@ class RemoteMainActivity : ComponentActivity() {
     private var historyUrls by mutableStateOf<List<String>>(emptyList())
     private var clipboardHint by mutableStateOf<String?>(null)
     private var volumeControlEnabled by mutableStateOf(true)
+    private var notifControlsEnabled by mutableStateOf(true)
+    private var autoReconnecting by mutableStateOf(false)
+    private val probedReconnect = HashSet<String>()
+    private var proxyInput by mutableStateOf("")
+    private var updateStatus by mutableStateOf("")
+    private var updateBusy by mutableStateOf(false)
+    private var availableRelease by mutableStateOf<RemoteRelease?>(null)
+    private var downloadedApk by mutableStateOf<File?>(null)
 
     private var webView: WebView? = null
     private lateinit var discovery: LanDiscovery
@@ -86,6 +99,17 @@ class RemoteMainActivity : ComponentActivity() {
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS)
         .build()
+
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            notifControlsEnabled = true
+            RemoteNotificationHelper.setEnabled(this, true)
+            activeUrl?.let(::refreshConnectedNotification)
+        } else {
+            notifControlsEnabled = false
+            RemoteNotificationHelper.setEnabled(this, false)
+        }
+    }
 
     private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
@@ -97,10 +121,18 @@ class RemoteMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.setBackgroundColor(0xFF0D1014.toInt())
+        val prefs = getSharedPreferences("remote_prefs", MODE_PRIVATE)
         historyUrls = loadHistory()
-        volumeControlEnabled = getSharedPreferences("remote_prefs", MODE_PRIVATE).getBoolean("volume_keys", true)
+        volumeControlEnabled = prefs.getBoolean("volume_keys", true)
+        notifControlsEnabled = prefs.getBoolean(RemoteNotificationHelper.PREF_ENABLED, true)
+        proxyInput = prefs.getString("github_proxy", "").orEmpty()
         discovery = LanDiscovery(this) { list ->
-            runOnUiThread { discoveredTvs = list }
+            runOnUiThread {
+                discoveredTvs = list
+                if (activeUrl != null && webError != null) {
+                    tryAutoReconnect()
+                }
+            }
         }
 
         onBackPressedDispatcher.addCallback(
@@ -152,6 +184,8 @@ class RemoteMainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         discovery.stop()
+        RemoteNotificationHelper.cancel(this)
+        RemoteNotificationHelper.setActiveBaseUrl(this, null)
         io.shutdownNow()
         webView?.destroy()
         webView = null
@@ -220,18 +254,150 @@ class RemoteMainActivity : ComponentActivity() {
             return
         }
         discovery.stop()
+        probedReconnect.clear()
+        autoReconnecting = false
         saveHistory(parsed.fullUrl)
+        RemoteNotificationHelper.setActiveBaseUrl(this, parsed.baseUrl)
         webError = null
         connectStatus = ""
         activeUrl = parsed.fullUrl
+        refreshConnectedNotification(parsed.fullUrl)
     }
 
     private fun disconnect() {
         webView?.stopLoading()
         activeUrl = null
         webError = null
+        autoReconnecting = false
+        probedReconnect.clear()
+        RemoteNotificationHelper.setActiveBaseUrl(this, null)
+        RemoteNotificationHelper.cancel(this)
         discovery.start()
         refreshClipboardHint()
+    }
+
+    private fun refreshConnectedNotification(url: String) {
+        if (!notifControlsEnabled || !RemoteNotificationHelper.hasNotificationPermission(this)) return
+        val parsed = RemoteUrlParser.parse(url) ?: return
+        io.execute {
+            val info = runCatching {
+                val req = Request.Builder().url(parsed.stateUrl).get().build()
+                http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    val body = res.body?.string().orEmpty()
+                    if (body.isBlank()) return@use null
+                    val json = JSONObject(body)
+                    Triple(
+                        json.optString("title").ifBlank { "已连接极光音乐" },
+                        json.optString("artist"),
+                        json.optBoolean("playing", false),
+                    )
+                }
+            }.getOrNull()
+            runOnUiThread {
+                if (activeUrl == url) {
+                    val (title, artist, playing) = info ?: Triple("已连接极光音乐", "${parsed.host}:${parsed.port}", false)
+                    RemoteNotificationHelper.showConnectedNotification(this, title, artist, playing)
+                }
+            }
+        }
+    }
+
+    private fun tryAutoReconnect() {
+        val current = activeUrl ?: return
+        val last = RemoteUrlParser.parse(current) ?: return
+        val candidates = RemoteReconnectPolicy.candidateUrlsFor(last, discoveredTvs)
+            .filter { probedReconnect.add(it.baseUrl) }
+        if (candidates.isEmpty()) return
+        autoReconnecting = true
+        io.execute {
+            var matched: ParsedRemoteUrl? = null
+            for (candidate in candidates) {
+                val alive = runCatching {
+                    val req = Request.Builder().url(candidate.stateUrl).get().build()
+                    http.newCall(req).execute().use { it.isSuccessful }
+                }.getOrDefault(false)
+                if (alive) {
+                    matched = candidate
+                    break
+                }
+            }
+            runOnUiThread {
+                if (matched != null && activeUrl != null) {
+                    connectTo(matched.fullUrl)
+                } else {
+                    autoReconnecting = false
+                }
+            }
+        }
+    }
+
+    private fun saveProxyPref() {
+        val raw = proxyInput.trim()
+        runCatching { RemoteUpdater.parseProxySpec(raw) }
+            .onSuccess {
+                getSharedPreferences("remote_prefs", MODE_PRIVATE).edit()
+                    .putString("github_proxy", raw).apply()
+                updateStatus = if (raw.isEmpty()) "已恢复直连 GitHub" else "已保存代理设置"
+            }
+            .onFailure {
+                updateStatus = it.message ?: "代理地址无效"
+            }
+    }
+
+    private fun checkAppUpdate() {
+        if (updateBusy) return
+        updateBusy = true
+        availableRelease = null
+        downloadedApk = null
+        updateStatus = "正在检查更新…"
+        val proxyRaw = proxyInput.trim()
+        io.execute {
+            val result = RemoteUpdater.checkLatest(BuildConfig.VERSION_NAME, proxyRaw)
+            runOnUiThread {
+                updateBusy = false
+                result.onSuccess { release ->
+                    if (release == null) {
+                        updateStatus = "已是最新版本（v${BuildConfig.VERSION_NAME}）"
+                    } else {
+                        availableRelease = release
+                        updateStatus = "发现新版本 ${release.tag}（${release.source}）"
+                    }
+                }.onFailure {
+                    updateStatus = it.message ?: "检查更新失败"
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallUpdate(release: RemoteRelease) {
+        if (updateBusy) return
+        val existing = downloadedApk
+        if (existing != null && existing.isFile) {
+            runCatching { RemoteUpdater.installApk(this, existing) }
+                .onFailure { updateStatus = "拉起安装失败：${it.message}" }
+            return
+        }
+        updateBusy = true
+        updateStatus = "正在下载 ${release.tag}…"
+        val proxyRaw = proxyInput.trim()
+        io.execute {
+            val result = RemoteUpdater.downloadApk(this, release, proxyRaw) { done, total ->
+                val pct = if (total > 0L) " ${(done * 100L / total).coerceIn(0L, 100L)}%" else ""
+                runOnUiThread { updateStatus = "正在下载 ${release.tag}…$pct" }
+            }
+            runOnUiThread {
+                updateBusy = false
+                result.onSuccess { apk ->
+                    downloadedApk = apk
+                    updateStatus = "下载完成，正在拉起安装…"
+                    runCatching { RemoteUpdater.installApk(this, apk) }
+                        .onFailure { updateStatus = "下载完成，请允许安装未知应用后重试" }
+                }.onFailure {
+                    updateStatus = it.message ?: "下载更新失败"
+                }
+            }
+        }
     }
 
     @androidx.compose.runtime.Composable
@@ -370,6 +536,80 @@ class RemoteMainActivity : ComponentActivity() {
                     Text("连接电视", color = gold)
                 }
             }
+
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(surface).border(1.dp, line, RoundedCornerShape(18.dp)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("偏好与更新", color = gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("通知栏快捷遥控", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("连接后在通知栏显示上一首 / 播放暂停 / 下一首", color = muted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = notifControlsEnabled,
+                        onCheckedChange = { want ->
+                            if (want && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !RemoteNotificationHelper.hasNotificationPermission(this@RemoteMainActivity)
+                            ) {
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                notifControlsEnabled = want
+                                RemoteNotificationHelper.setEnabled(this@RemoteMainActivity, want)
+                            }
+                        },
+                    )
+                }
+                Text("当前版本 v${BuildConfig.VERSION_NAME} · GitHub 代理（可选）", color = muted, fontSize = 11.sp)
+                OutlinedTextField(
+                    value = proxyInput,
+                    onValueChange = { proxyInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("http://192.168.1.2:7890 / socks5://... / https://反代/", color = muted, fontSize = 12.sp) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = gold,
+                        unfocusedBorderColor = line,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                    ),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { saveProxyPref() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Text("保存代理", color = gold)
+                    }
+                    Button(
+                        onClick = {
+                            val rel = availableRelease
+                            if (rel != null) downloadAndInstallUpdate(rel) else checkAppUpdate()
+                        },
+                        enabled = !updateBusy,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = gold, contentColor = bg),
+                    ) {
+                        val rel = availableRelease
+                        Text(
+                            when {
+                                updateBusy -> "处理中…"
+                                downloadedApk != null -> "安装更新"
+                                rel != null -> "下载 ${rel.tag}"
+                                else -> "检查更新"
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (updateStatus.isNotBlank()) {
+                    Text(updateStatus, color = gold, fontSize = 12.sp)
+                }
+            }
         }
     }
 
@@ -438,6 +678,8 @@ class RemoteMainActivity : ComponentActivity() {
                                         pageHadError = true
                                         pageLoading = false
                                         webError = "暂时无法连接电视（$code${if (desc.isNotBlank()) " · $desc" else ""}），请确认电视端「手机遥控」已开启且在同一 Wi-Fi"
+                                        discovery.start()
+                                        tryAutoReconnect()
                                     }
                                 }
                             }
@@ -524,10 +766,14 @@ class RemoteMainActivity : ComponentActivity() {
                     ) {
                         Text("连接已断开", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Text(err, color = muted, fontSize = 13.sp)
+                        if (autoReconnecting) {
+                            Text("正在自动搜寻局域网电视并重连…", color = gold, fontSize = 12.sp)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Button(
                                 onClick = {
                                     webError = null
+                                    probedReconnect.clear()
                                     webView?.loadUrl(url)
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = gold, contentColor = bg),

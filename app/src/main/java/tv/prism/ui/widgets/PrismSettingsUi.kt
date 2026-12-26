@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import kotlinx.coroutines.launch
 import tv.prism.updates.AppUpdateState
+import tv.prism.updates.ProxyTestResult
 import tv.prism.BuildConfig
 import tv.prism.remote.qrCodeBitmap
 
@@ -477,10 +478,14 @@ internal fun GitHubProxyDialog(
     onSave: (String) -> String?,
     onPhoneFill: (draft: String, onReturn: () -> Unit) -> Unit,
     onDismiss: () -> Unit,
+    onTest: (suspend (String) -> ProxyTestResult)? = null,
 ) {
     val c = LocalPrismColors.current
+    val scope = rememberCoroutineScope()
     var draft by remember(currentProxy) { mutableStateOf(currentProxy) }
     var error by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<ProxyTestResult?>(null) }
     val inputFocus = remember { FocusRequester() }
     val saveFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -511,7 +516,7 @@ internal fun GitHubProxyDialog(
             }
             Input(
                 value = draft,
-                onChange = { draft = it; error = "" },
+                onChange = { draft = it; error = ""; testResult = null },
                 hint = "http://192.168.1.2:7890 / socks5://... / https://反代/",
                 modifier = Modifier.fillMaxWidth().focusRequester(inputFocus).focusProperties { down = saveFocus },
                 manualKeyboard = true,
@@ -523,11 +528,41 @@ internal fun GitHubProxyDialog(
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
             )
+            val result = testResult
+            if (result != null) {
+                Text(
+                    result.summary,
+                    color = if (result.ok) c.accent else c.danger,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (error.isNotBlank()) {
                 Text(error, color = c.danger, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrismAction("保存", { submit(draft) }, Modifier.focusRequester(saveFocus).focusProperties { up = inputFocus }, primary = true)
+                if (onTest != null) {
+                    PrismAction(
+                        if (testing) "测试中…" else "测试连接",
+                        {
+                            if (!testing) {
+                                testing = true
+                                error = ""
+                                testResult = null
+                                scope.launch {
+                                    try {
+                                        testResult = onTest(draft)
+                                    } finally {
+                                        testing = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !testing,
+                    )
+                }
                 PrismAction("扫码手机填", {
                     onPhoneFill(draft) { runCatching { inputFocus.requestFocus() } }
                 }, icon = "qr")
